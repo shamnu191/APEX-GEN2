@@ -132,7 +132,7 @@ def sales_po_row(line, snapshot, fulfillment, *, related_at=None, financial_visi
     return row
 
 
-def iter_sales_po_rows(lines, *, financial_visible=True, chunk_size=250):
+def iter_sales_po_rows(lines, *, financial_visible=True, chunk_size=250, access_criteria=None):
     """Bounded batches preserve all authorized filtered rows beyond pagination."""
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import attach_stock_availability
     from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_services import fulfillment_summaries_by_line_ids
@@ -142,7 +142,7 @@ def iter_sales_po_rows(lines, *, financial_visible=True, chunk_size=250):
         ids = [int(line.id) for line in chunk]
         from .register_queries import prepare_display_quantities
         quantities = prepare_display_quantities(chunk)
-        attach_stock_availability(chunk)
+        attach_stock_availability(chunk, access_criteria=access_criteria)
         fulfillment = fulfillment_summaries_by_line_ids(ids)
         changed = business_update_timestamps(ids)
         for line in chunk:

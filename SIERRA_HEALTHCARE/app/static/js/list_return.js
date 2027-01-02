@@ -27,16 +27,18 @@
   function registered(split){
     const detail=parts(split,detailSel), master=parts(split,masters);
     if(!detail||!master||split.closest('dialog,.erp-modal,[data-am-exempt]'))return;
+    watchPane(split);watchPane(detail);
     const key=keyOf(split,detail);
     let back=parts(detail,'[data-list-return="pane"]');
     const full=detail.querySelector('#invoiceReturnToRegister');
     if(full){
       if(full.parentNode!==detail||(!full.hidden&&detail.firstElementChild!==full))
         detail.prepend(full);
-      decorate(full,'full');
+      watchPane(full);
+      if(!full.hasAttribute('data-page-info-keep'))decorate(full,'full');
     }
-    const card=master.querySelector('[aria-selected="true"],[aria-pressed="true"],.is-selected,.iv-record.active,.aw-record.active,.ar-record.active,.wf-card.active,[aria-current="true"]');
     const loaded=detail.dataset.previewRecord||detail.querySelector('[data-workflow-record],.dn-detail-head,.iv-detail-title,.ar-detail-head,.aw-detail-head,[data-record-header],.wf-detail-head');
+    const card=!loaded && master.querySelector('[aria-selected="true"],[aria-pressed="true"],.is-selected,.iv-record.active,.aw-record.active,.ar-record.active,.wf-card.active,[aria-current="true"]');
     const selected=loaded||(card&&!detail.querySelector('.ar-empty,.aw-empty,.iv-empty'));
     if(!selected||full&&!full.hidden||detail.hidden||detail.getAttribute('aria-busy')==='true'){
       if(back)back.remove();
@@ -104,20 +106,40 @@
       pending.clear();
     });
   }
+  // Only subscribed split panes can change selection through attributes.
+  // Per-cell visibility, table interactions and upload progress elsewhere
+  // should never enqueue a return-navigation scan.
+  const observed=new WeakSet();
+  const attrs=new MutationObserver(changes=>{
+    for(const {target} of changes)if(target.isConnected)schedule(target.closest(splitSel));
+  });
+  function watchPane(node){
+    if(observed.has(node))return;
+    observed.add(node);
+    attrs.observe(node,{attributes:true,attributeFilter:['data-preview-record','aria-busy','data-invoice-detail-page','hidden']});
+  }
   const watch=new MutationObserver(changes=>{
     for(const change of changes){
       const el=change.target;
-      if(el.matches(splitSel))schedule(el);
-      else if(el.matches(detailSel+',#invoiceReturnToRegister'))schedule(el.closest(splitSel));
-      if(change.type==='childList'&&!el.closest(splitSel)&&!el.closest('table,dialog,.erp-modal')){
-        for(const n of change.addedNodes){
-          if(n.nodeType!==1||n.matches('tr,td,option,span,button,svg,li'))continue;
-          if(n.matches(splitSel))schedule(n);
-          else if(n.childElementCount)n.querySelectorAll(splitSel).forEach(schedule);
-        }
+      if(!el.isConnected || el.nodeType!==1)continue;
+      if(el.matches(splitSel)){schedule(el);continue;}
+      if(el.matches(detailSel)){
+        if(change.addedNodes.length!==1 || !change.addedNodes[0].dataset?.listReturn)schedule(el.closest(splitSel));
+        continue;
+      }
+      // Table cell text and other leaf updates cannot add a split pane.
+      if(!change.addedNodes.length || !el.childElementCount)continue;
+      let skip;
+      for(const n of change.addedNodes){
+        if(n.nodeType!==1 || !n.isConnected || n.matches('tr,td,option,span,button,svg,li'))continue;
+        if(n.matches(splitSel)){schedule(n);continue;}
+        if(!n.childElementCount)continue;
+        skip??=!!el.closest(splitSel+',table,dialog,.erp-modal');
+        if(skip)break;
+        n.querySelectorAll(splitSel).forEach(schedule);
       }
     }
   });
-  watch.observe(main,{subtree:true,childList:true,attributes:true,attributeFilter:['data-preview-record','aria-busy','data-invoice-detail-page','hidden']});
+  watch.observe(main,{subtree:true,childList:true});
   main.querySelectorAll(splitSel).forEach(schedule);
 })();

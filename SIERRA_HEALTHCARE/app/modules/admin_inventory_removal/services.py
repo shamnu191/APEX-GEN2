@@ -119,13 +119,20 @@ def _commitments(item_ids):
     )
     from SIERRA_HEALTHCARE.app.modules.auto_allocation.models import AutoAllocationDraft, AutoAllocationDraftLine, AutoAllocationDraftBatch
     result = []
-    for allocation, booking, item in db.session.execute(select(OperationsBatchAllocation, OperationsBooking, Item)
+    from ..operations.models import OperationsBatchAllocationLine as Split
+    physical=select(Split.allocation_id,InventoryReceipt.item_id,func.sum(Split.allocated_qty-Split.issued_qty).label('qty'))\
+        .join(InventoryReceipt,InventoryReceipt.id==Split.inventory_receipt_id)\
+        .where(InventoryReceipt.item_id.in_(item_ids),Split.allocated_qty>Split.issued_qty)\
+        .group_by(Split.allocation_id,InventoryReceipt.item_id).subquery()
+    for allocation, booking, item, qty in db.session.execute(select(OperationsBatchAllocation, OperationsBooking, Item,physical.c.qty)
+            .select_from(OperationsBatchAllocation)
             .join(OperationsBooking, OperationsBooking.id == OperationsBatchAllocation.operations_booking_id)
-            .join(Item, Item.id == OperationsBatchAllocation.item_id)
-            .where(OperationsBatchAllocation.status == "ACTIVE", OperationsBatchAllocation.item_id.in_(item_ids))
-            .order_by(OperationsBatchAllocation.id)):
+            .join(physical,physical.c.allocation_id==OperationsBatchAllocation.id)
+            .join(Item, Item.id == physical.c.item_id)
+            .where(OperationsBatchAllocation.status == "ACTIVE")
+            .order_by(OperationsBatchAllocation.id,Item.id)):
         result.append({"type": "Booking allocation", "reference": booking.booking_ref,
-            "item_id": str(item.id), "item_name": item.item_name, "quantity": int(allocation.allocated_qty),
+            "item_id": str(item.id), "item_name": item.item_name, "quantity": int(qty),
             "status": allocation.status, "source_id": str(allocation.id), "booking_id": str(booking.id),
             "action": "Release this Item's physical allocation; retain the Booking and other Items for reallocation."})
     for position, line, holding, item in db.session.execute(select(WarehouseStockHoldingPosition, WarehouseStockHoldingLine, WarehouseStockHolding, Item)

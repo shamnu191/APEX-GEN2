@@ -20,6 +20,13 @@
     window.dispatchEvent(new Event('apex:quick-modules-cache-ended'));
   }
   if (!validOwner(metadata)) { purge(); return; }
+  // Only the document shell elides the repeated rows. Rebuild in canonical
+  // order before any consumer runs, without another request or permission cache.
+  if (metadata.groups?.some(group=>!Array.isArray(group.destinations))) {
+    const parents = new Map(metadata.groups.map(group=>[group.key,group.destinations=[]]));
+    for (const item of metadata.catalog)
+      if (!item.alias_for) parents.get(item.parent_key)?.push(item);
+  }
   const key = `${prefix}${metadata.workspace}:${metadata.user_id}`;
   const ownerKey = `${prefix}owner:${metadata.workspace}`;
   const owner = `${metadata.user_id}:${metadata.cache_scope}`;

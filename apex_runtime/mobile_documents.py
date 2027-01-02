@@ -467,10 +467,14 @@ def linked_documents(space, kind, line=None):
         if not item_id or not (_can(space,'inventory.list_inventory') or _can(space,'inventory.inventory_summary')):
             abort(403)
         allowed,_=reg.line_statement({},user=current_user,include_sort=False)
-        stmt=(allowed.where(L.item_id==item_id).order_by(None)
+        same = L.item_id == item_id
+        if not life:
+            from SIERRA_HEALTHCARE.app.modules.inventory.product_scope import members
+            same = L.item_id.in_(members([item_id]))
+        stmt=(allowed.where(same).order_by(None)
               .with_only_columns(O.id,O.external_po_number.label('ref'),O.po_date.label('day'),
-                                 reg.Item.item_name.label('title'),func.count(L.id).label('cnt'))
-              .group_by(O.id,reg.Item.item_name).order_by(O.po_date.desc().nulls_last(),O.id.desc()))
+                                 func.min(reg.Item.item_name).label('title'),func.count(L.id).label('cnt'))
+              .group_by(O.id).order_by(O.po_date.desc().nulls_last(),O.id.desc()))
     else:
         if line is None:
             order_id=identity('po_id')

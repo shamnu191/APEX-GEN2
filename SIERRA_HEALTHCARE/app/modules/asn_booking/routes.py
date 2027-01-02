@@ -228,9 +228,9 @@ def sources(asn_id):
     if booking is None:raise PermissionError('Booking line is outside your authorized scope.')
     if asn.status!='Approved' or booking.status!='AWAITING_DELIVERY':raise ValueError('Approve the ASN before selecting stock.')
     services.validate_asn_line(booking.operations_entry)
-    from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import source_rows,serialize_source
+    from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import matching_source_rows,serialize_source
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import fefo_proposal
-    wid=services.whole(request.args.get('warehouse_id'),'Warehouse');rows=source_rows(wid,[booking.item_id]);remaining=int(booking.physical_delivery_qty)-services.allocation_total(booking)
+    wid=services.whole(request.args.get('warehouse_id'),'Warehouse');rows=matching_source_rows(wid,[booking.item_id],actor=current_user);remaining=int(booking.physical_delivery_qty)-services.allocation_total(booking)
     proposed,shortfall=fefo_proposal(rows,remaining) if remaining>0 else ([],0)
     page=max(1,request.args.get('page',1,type=int) or 1)
     return jsonify(ok=True,rows=[serialize_source(r) for r in rows[(page-1)*10:page*10]],page=page,pages=max(1,ceil(len(rows)/10)),remaining=remaining,available=sum(int(r['available_qty']) for r in rows),proposal=[serialize_source(r) for r in proposed],shortfall=shortfall)

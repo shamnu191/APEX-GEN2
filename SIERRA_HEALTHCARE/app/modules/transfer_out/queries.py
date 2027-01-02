@@ -463,15 +463,36 @@ def item_master_supplier_lookup_statement(search: str, *, limit: int = 10):
     return stmt.order_by(Supplier.name.asc()).limit(max(1, min(int(limit), 10)))
 
 
-def active_batches_for_item_statement(item_id: int, *, today: date, allow_expired: bool = False, exclude_offer_id=None):
-    """Batch/lot-first view for one Item, aggregated across its active locations."""
-    active = _active_source_statement(today=today, allow_expired=allow_expired, exclude_offer_id=exclude_offer_id).where(InventoryReceipt.item_id == item_id).subquery("transfer_item_sources")
+def product_source_scope(stmt, actor=None):
+    """Apply warehouse access, item scope and original stock-unit checks before totals."""
+    from ..items.stock_match import receipt_compatible
+    from ...core.delivery_cost_access import item_cost_visibility_predicate
+    stmt = stmt.where(receipt_compatible(InventoryReceipt, Item))
+    if actor is not None:
+        stmt = stmt.where(item_cost_visibility_predicate(actor))
+        allowed = getattr(actor, 'warehouse_ids', None)
+        if allowed is not None:
+            stmt = stmt.where(Location.warehouse_id.in_(tuple(allowed)))
+    return stmt
+
+
+def active_batches_for_item_statement(item_id: int, *, today: date, allow_expired: bool = False, exclude_offer_id=None, match_product=False, actor=None):
+    """One row per real receipt, including compatible original products when requested."""
+    ids = {item_id}
+    if match_product:
+        from ..items.stock_match import expand
+        ids = expand(ids)
+    stmt = _active_source_statement(today=today, allow_expired=allow_expired, exclude_offer_id=exclude_offer_id,
+                                    item_ids=tuple(sorted(ids))).where(InventoryReceipt.item_id.in_(ids))
+    if match_product or actor is not None:
+        stmt = product_source_scope(stmt, actor)
+    active = stmt.add_columns(Item.stock_uom.label('source_unit')).subquery("transfer_item_sources")
     return (
         select(
             active.c.inventory_id,
             active.c.inventory_ref,
             active.c.item_id,
-            active.c.item_code,
+            active.c.item_code, active.c.source_unit,
             active.c.nupco_code,
             active.c.item_name, active.c.flavour,
             active.c.batch,
@@ -484,7 +505,7 @@ def active_batches_for_item_statement(item_id: int, *, today: date, allow_expire
             active.c.inventory_id,
             active.c.inventory_ref,
             active.c.item_id,
-            active.c.item_code,
+            active.c.item_code, active.c.source_unit,
             active.c.nupco_code,
             active.c.item_name, active.c.flavour,
             active.c.batch,
@@ -524,7 +545,7 @@ def active_locations_for_inventory_statement(inventory_id: int, *, today: date, 
     )
 
 
-def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, today: date, allow_expired: bool = False, exclude_offer_id=None):
+def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, today: date, allow_expired: bool = False, exclude_offer_id=None, actor=None):
     """Batch exact rack sources for several selected Inventory lots in one query.
 
     This powers the same-Item multi-Batch selector without issuing one location
@@ -533,14 +554,17 @@ def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, to
     clean_ids = sorted({int(value) for value in inventory_ids if int(value) > 0})
     if not clean_ids:
         return select(InventoryReceiptLocation.id).where(False)
-    active = _active_source_statement(today=today, allow_expired=allow_expired, exclude_offer_id=exclude_offer_id).where(InventoryReceipt.id.in_(clean_ids)).subquery("transfer_multi_batch_sources")
+    active = _active_source_statement(today=today, allow_expired=allow_expired, exclude_offer_id=exclude_offer_id).where(InventoryReceipt.id.in_(clean_ids))
+    if actor is not None:
+        active = product_source_scope(active, actor)
+    active = active.add_columns(Item.stock_uom.label('source_unit')).subquery("transfer_multi_batch_sources")
     return (
         select(
             active.c.allocation_id,
             active.c.inventory_id,
             active.c.inventory_ref,
             active.c.item_id,
-            active.c.item_code,
+            active.c.item_code, active.c.source_unit,
             active.c.nupco_code,
             active.c.item_name, active.c.flavour,
             active.c.batch,

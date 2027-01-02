@@ -86,10 +86,13 @@ def metadata_for_orders(order_ids, user, *, fields=None, filters=None):
             func.count().filter(and_(applicable,Line.schedule_date.is_(None))).label('applicable_missing')))
     if wants('stock_availability'):
         from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-        permitted_items = base.with_only_columns(Line.item_id).order_by(None).distinct()
-        stock = available_by_item_statement(item_id_query=permitted_items).subquery('sales_metadata_stock')
-        base = base.outerjoin(stock,stock.c.item_id == Line.item_id)
-        code = adapt(_stock_status_expression(func.coalesce(stock.c.available_qty,0)),quantities)
+        stock_qty = quantities.get('stock_qty')
+        if stock_qty is None:
+            permitted_items = base.with_only_columns(Line.item_id).order_by(None).distinct()
+            stock = available_by_item_statement(user=user,item_id_query=permitted_items).subquery('sales_metadata_stock')
+            base = base.outerjoin(stock,stock.c.item_id == Line.item_id)
+            stock_qty = func.coalesce(stock.c.available_qty,0)
+        code = adapt(_stock_status_expression(stock_qty),quantities)
         columns.append(func.array_agg(func.distinct(code)).label('stock_codes'))
     rows = db.session.execute(base.with_only_columns(*columns).order_by(None).group_by(Line.operations_order_id)).mappings()
     result = {}

@@ -68,7 +68,8 @@ def canonical_booking_row(booking, line):
         subtotal = 0
         for entry in allocation.lines:
             receipt = entry.inventory_receipt
-            if receipt is None or int(receipt.id) != int(entry.inventory_receipt_id) or int(receipt.item_id) != int(line.item_id):
+            if (receipt is None or int(receipt.id) != int(entry.inventory_receipt_id)
+                    or entry.allocation_id != allocation.id or not entry.inventory_allocation_id):
                 raise GuaranteeLetterError("The committed batch has an inconsistent canonical Item relationship.")
             subtotal += int(entry.allocated_qty)
             batches.append({"inventory_id": str(receipt.id), "batch": receipt.batch,

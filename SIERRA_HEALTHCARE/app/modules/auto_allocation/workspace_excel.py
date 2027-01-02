@@ -99,8 +99,9 @@ def validate(user, data):
         row.update(operations_line_id=str(line.id), po_id=str(line.operations_order_id), item_id=str(line.item_id),
                    item_name=current['item_name'], item_code=current['item_code'], ordered_qty=current['ordered_qty'],
                    remaining_qty=current['open_qty'], schedule_date=current['schedule_date'])
-        provided = ' '.join(row.get('uploaded_item', '').split()).casefold()
-        actual = {' '.join(str(value or '').split()).casefold() for value in (current['item_name'], current['item_code']) if value}
+        from apex_runtime.stock_keys import item_key
+        provided = item_key(row.get('uploaded_item'))
+        actual = {item_key(value) for value in (current['item_name'], current['item_code']) if value}
         if provided and provided not in actual:
             row['error'] = 'Item does not match the actual Item linked to this PO line.'
         elif row.get('uploaded_ordered_qty') is not None and row['uploaded_ordered_qty'] != current['ordered_qty']:

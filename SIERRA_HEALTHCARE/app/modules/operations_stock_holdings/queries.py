@@ -65,5 +65,32 @@ def serialize_source(row):
               for k, v in row.items() if k != "supplier_email"}
     result["location"] = format_location_display(row["warehouse_code"], row["rack"], row["level"],
         location_kind=row["location_kind"], aisle_name=row.get("aisle_name"))
-    result["uom"] = "units"
+    result["uom"] = {"H87":"PCS"}.get(row.get("source_unit"), row.get("source_unit") or "units")
     return result
+
+
+def matching_source_rows(warehouse_id, item_ids, *, exclude_booking_ids=(), actor=None, allocation_ids=None):
+    # One physical read. Project back to the requested commercial identity for
+    # the existing FEFO draft protocol, never for stock posting or deduction.
+    from ..items.stock_match import resolve
+    from ..transfer_out.queries import product_source_scope
+    from collections import defaultdict
+    requested = defaultdict(list)
+    for key, ids in resolve(item_ids).items():
+        for physical in ids:
+            requested[physical].append(key)
+    if not requested:
+        return []
+    stmt = eligible_sources(warehouse_id, sorted(requested), exclude_booking_ids=exclude_booking_ids)
+    stmt = product_source_scope(stmt, actor).add_columns(Item.stock_uom.label('source_unit'))
+    if allocation_ids is not None:
+        stmt = stmt.where(stmt.selected_columns.allocation_id.in_(allocation_ids))
+    active = stmt.subquery('matched_fefo_sources')
+    values = db.session.execute(select(active).order_by(*source_order(active.c))).mappings()
+    return [dict(row, item_id=target, source_item_id=row['item_id'])
+            for row in values for target in requested[row['item_id']]]
+
+
+def lock_matching_sources(warehouse_id, item_ids, allocation_ids):
+    from ..items.stock_match import expand
+    lock_fefo_sources(warehouse_id, sorted(expand(item_ids, lock=True)), allocation_ids)

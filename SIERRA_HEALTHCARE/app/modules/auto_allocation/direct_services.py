@@ -30,7 +30,7 @@ def submission_token(user):
     return services._signer().dumps({'workspace': 'healthcare', 'actor': str(user.id), 'purpose': 'direct_excel', 'key': uuid4().hex})
 
 
-def normalize(value): return presentation.batch_key(value)
+from apex_runtime.stock_keys import item_key as normalize
 
 
 def resolve_items(user, rows, choices=None):
@@ -41,7 +41,23 @@ def resolve_items(user, rows, choices=None):
     named = [r for r in rows if r['product_name']]
     # Bounded Item Master lookup, including Unicode/case/whitespace normalization.
     # Returning only matching candidates avoids exposing unrelated Item data.
-    items = list(db.session.scalars(select(Item).where(Item.is_active.is_(True), item_cost_visibility_predicate(user)))) if named else []
+    from ..items.stock_match import sql_name
+    from sqlalchemy.orm import load_only
+    from sqlalchemy import any_, bindparam, String
+    from sqlalchemy.dialects.postgresql import ARRAY
+    keys = {normalize(row['product_name']) for row in named}
+    # Earlier templates also allow the display form "name - code".
+    # Use only indexed master-name candidates, then compare the full
+    # identifier (including any punctuation inside a name) below.
+    for key in tuple(keys):
+        offset = key.find(' - ')
+        while offset > 0:
+            keys.add(key[:offset])
+            offset = key.find(' - ', offset + 1)
+    items = db.session.scalars(select(Item).where(Item.is_active.is_(True),
+        item_cost_visibility_predicate(user), sql_name(Item.item_name) == any_(bindparam("master_names", sorted(keys), type_=ARRAY(String))))
+        .options(load_only(Item.id, Item.item_name, Item.item_code, Item.nupco_code))
+        .order_by(Item.id)) if keys else []
     lookup = defaultdict(list)
     for item in items:
         for text in {normalize(item.item_name), normalize(f'{item.item_name} - {item.item_code}')}:
@@ -111,7 +127,8 @@ def allocate(user, data, token, choices=None):
     positions = {s['allocation_id']: s for s in sources}
     free = {sid: int(s['available_qty']) for sid, s in positions.items()}
     pools = defaultdict(list)
-    for s in sorted(sources, key=planning.fefo): pools[s['item_id']].append(s['allocation_id'])
+    for s in sorted(sources, key=planning.fefo):
+        for target in s['eligible_item_ids']:pools[target].append(s['allocation_id'])
     header = Header(reference='DXA-'+uuid4().hex[:20].upper(), submission_key=key, request_digest=digest,
                     created_by=user.id, status='PROPOSED', link_status='NOT_REQUIRED')
     db.session.add(header); db.session.flush()
@@ -234,7 +251,8 @@ def update_proposal(user, allocation_id, data):
     snapshots=[]
     if data.get('mode')=='FEFO':
         free={sid:int(s['available_qty']) for sid,s in positions.items()};pools=defaultdict(list)
-        for source in sorted(sources,key=planning.fefo):pools[source['item_id']].append(source['allocation_id'])
+        for source in sorted(sources,key=planning.fefo):
+            for target in source['eligible_item_ids']:pools[target].append(source['allocation_id'])
         for line in header.lines:
             batches=[]
             for _,sid,qty in planning.fefo_shares(pools[str(line.item_id)],free,int(line.requested_qty)):
@@ -253,7 +271,7 @@ def update_proposal(user, allocation_id, data):
                 raise rules.AllocationError('Enter a positive whole proposed quantity within the supported range.') from None
             source=positions.get(sid)
             if sid in seen:raise rules.AllocationError('A stock source may appear only once in this proposed requirement.')
-            if source is None or int(source['item_id'])!=selected.item_id:
+            if source is None or str(selected.item_id) not in source['eligible_item_ids']:
                 raise rules.AllocationError('The selected batch is no longer eligible for this Item. Refresh availability.')
             seen.add(sid);batches.append({**source,'qty':str(qty)})
         if sum(int(s['qty']) for s in batches)>selected.requested_qty:
@@ -263,7 +281,7 @@ def update_proposal(user, allocation_id, data):
             refreshed=[]
             for source in chosen:
                 current=positions.get(str(source['allocation_id']))
-                if current is None or int(current['item_id'])!=line.item_id:
+                if current is None or str(line.item_id) not in current['eligible_item_ids']:
                     raise rules.AllocationError('Available stock changed elsewhere in this proposal. Refresh FEFO availability before saving.')
                 refreshed.append({**current,'qty':str(source['qty'])})
             snapshots.append({**line.snapshot,'batches':refreshed,'qty':str(sum(int(s['qty']) for s in refreshed))})

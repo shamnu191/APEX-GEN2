@@ -69,7 +69,9 @@ def visible_bookings(user,asn_id,*,fresh=False,booking_ids=None):
         selectinload(OperationsBooking.fulfillment_owner_booking).selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.operations_entry),
         selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt).options(joinedload(InventoryReceipt.item),joinedload(InventoryReceipt.flavour)),
         selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.location).joinedload(Location.warehouse))
-    return list(db.session.scalars(stmt.order_by(OperationsBooking.id).execution_options(populate_existing=fresh)))
+    rows=list(db.session.scalars(stmt.order_by(OperationsBooking.id).execution_options(populate_existing=fresh)))
+    if rows:canonical.require_source_access(user,[row.id for row in rows],active_only=False)
+    return rows
 
 def exact_po_terms(po_number='', po_line=''):
     # These business identifiers are text. Both predicates bind to a single
@@ -182,6 +184,7 @@ def payload(user,asn,*,rows=None,totals=None,invoice_summaries=None,statuses=Non
         line=b.operations_entry;allocated=int(totals.get(b.id,0))
         sources=[{'allocation_line_id':str(l.id),'inventory_allocation_id':str(l.inventory_allocation_id),
             'batch':l.inventory_receipt.batch,'inventory_id':str(l.inventory_receipt_id),
+            'source_item_id':str(l.inventory_receipt.item_id),'uom':'PCS' if l.inventory_receipt.item.stock_uom=='H87' else l.inventory_receipt.item.stock_uom,
             'item_name':l.inventory_receipt.stock_name,'item_code':l.inventory_receipt.stock_code,
             'flavour':l.inventory_receipt.flavour.name if l.inventory_receipt.flavour else None,'mfg':l.inventory_receipt.mfg_date.isoformat(),'exp':l.inventory_receipt.exp_date.isoformat(),
             'location':l.location.display_name,'quantity':remaining_allocation(l) if a.status=='ACTIVE' else int(l.allocated_qty),
@@ -403,7 +406,7 @@ def create_asns(user,payload,*,imported=False):
         db.session.add(row);db.session.flush()
         if group.get('_plan'):
             from .batch_upload import reserve
-            reserve(user,row,bookings,plan=group['_plan'])
+            reserve(user,row,bookings,plan=group['_plan'],locked_sources=group.get('_locked_sources'))
         audit(user,row,'created',None,{'status':row.status,'proforma_number':row.proforma_number,'date':group['delivery_date'],'lines':group['lines'],'imported':imported,
             'batch_instructions':group.get('_plan',[]),'creation_method':'EXCEL_UPLOAD' if imported else 'MANUAL_ENTRY',
             'created_by_user_id':str(user.id),'created_by_name':user.username,
@@ -450,7 +453,7 @@ def apply_header_change(user,asn,bookings,data,kind,reason,*,system_generated=Fa
     audit(user,asn,kind,before,after)
 
 def allocate(user,asn_id,data):
-    from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import source_rows,lock_fefo_sources
+    from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import matching_source_rows,lock_matching_sources
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import normalize_draft,validate_fefo
     require_action(user,'allocate')
     action,replay=begin_action(user,'asn_allocate',{**data,'asn_id':str(asn_id)})
@@ -471,8 +474,8 @@ def allocate(user,asn_id,data):
     if qty<=0 or qty>remaining:raise ValueError('Allocation must be positive and cannot exceed Remaining to Allocate.')
     targets,entries=normalize_draft([{'item_id':booking.item_id,'required_qty':qty}],raw)
     wid=whole(data.get('warehouse_id'),'Warehouse')
-    lock_fefo_sources(wid,tuple(targets),tuple(entries))
-    validate_fefo({booking.item_id:source_rows(wid,[booking.item_id])},targets,entries,complete=True)
+    lock_matching_sources(wid,tuple(targets),tuple(entries))
+    validate_fefo({booking.item_id:matching_source_rows(wid,[booking.item_id],actor=user)},targets,entries,complete=True)
     allocation=canonical.allocate_booking_stock(booking_id=booking.id,lines=[{'allocation_id':r['allocation_id'],'quantity':r['quantity']} for r in raw],actor_id=user.id,allow_partial=True)
     audit(user,asn,'allocated',None,{'booking_id':booking.id,'allocation_id':allocation.id,'quantity':qty})
     action.result={'id':str(asn.id),'allocation_id':str(allocation.id),'quantity':qty};return action.result

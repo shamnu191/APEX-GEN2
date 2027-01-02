@@ -9,11 +9,11 @@
   const savedBookingMode = context === 'saved';
   const reallocationId = String(app.dataset.reallocationId || '');
   const reselectStock = savedBookingMode && /^[1-9][0-9]{0,18}$/.test(reallocationId);
-  const entryId = Number(app.dataset.entryId || 0);
+  const entryId = String(app.dataset.entryId || '');
   const targetQty = Number(app.dataset.targetQty || 0);
   // Legacy regression-contract markers retained intentionally after unifying draft/saved allocation.
   // draft.step=2 | e.key==='Enter' | allocated!==targetQty | draftSelection=new Map()
-  const originalItemId = Number(app.dataset.originalItemId || 0);
+  const originalItemId = String(app.dataset.originalItemId || '');
   const originalItemName = app.dataset.originalItemName || 'Ordered Item';
   const returnUrl = app.dataset.returnUrl || '';
   const confirmUrl = app.dataset.confirmUrl || '';
@@ -84,7 +84,7 @@
         ? `${fmt(remaining)} pcs still required.`
         : `Allocation exceeds Booking Quantity by ${fmt(Math.abs(remaining))} pcs.`;
     confirmButton.disabled = saving || allocated !== targetQty || !selectedItem?.item_id ||
-      (mode === 'REPLACEMENT' && Number(selectedItem.item_id) === originalItemId);
+      (mode === 'REPLACEMENT' && String(selectedItem.item_id) === originalItemId);
   };
 
   const renderSources = () => {
@@ -101,24 +101,30 @@
     }
     stockStatus.textContent = `${sources.length} available Batch / Location source${sources.length === 1 ? '' : 's'} · FEFO Preferred · Choose any eligible batch.`;
     sources.forEach((source) => {
-      const remembered = draftSelection.get(Number(source.allocation_id));
+      const remembered = draftSelection.get(String(source.allocation_id));
       const quantity = remembered ? Number(remembered.quantity) : 0;
       const row = document.createElement('tr');
       row.dataset.sourceId = String(source.allocation_id);
+      row.id = 'opsAllocationPosition-' + row.dataset.sourceId;
       row.innerHTML = `
         <td><input type="checkbox" data-source-check ${quantity > 0 ? 'checked' : ''}></td>
-        <td><strong>${esc(source.item_name)}</strong><small class="ops-entry-cell-meta">${esc(source.item_code || '')}</small></td>
+        <td><strong>${esc(source.item_name)}</strong><small class="ops-entry-cell-meta">${esc([source.item_code,source.uom].filter(Boolean).join(' · '))}</small></td>
         <td><strong>${esc((source.flavour ? [source.batch, source.flavour, source.item_code].join(" · ") : source.batch))}</strong><small class="ops-entry-cell-meta">${esc(source.inventory_ref || '')}</small></td>
-        <td>${esc([source.main_location, source.rack].filter(Boolean).join(' — '))}</td>
-        <td>${esc(source.exp_date || '—')}</td>
+        <td>${esc(source.location || [source.main_location, source.rack].filter(Boolean).join(' — '))}</td>
+        <td>${esc([source.mfg_date || '—',source.exp_date || '—'].join(' / '))}</td>
         <td class="numeric-cell"><strong>${fmt(source.available_qty)}</strong></td>
         <td><input type="number" data-source-qty min="1" max="${Number(source.available_qty)}" step="1" value="${quantity || ''}" ${quantity > 0 ? '' : 'disabled'}></td>`;
+      row.querySelector('[data-source-check]').id = row.id + '-select';
+      row.querySelector('[data-source-qty]').id = row.id + '-qty';
       stockBody.append(row);
     });
     syncCounter();
   };
 
+  let stockRequest;
   const loadStock = async ({restoreLines = []} = {}) => {
+    stockRequest?.abort();
+    const request = stockRequest = new AbortController();
     showError('');
     sources = [];
     stockBody.replaceChildren();
@@ -128,16 +134,17 @@
     }
     stockStatus.textContent = 'Loading canonical Available stock…';
     try {
-      const url = String(app.dataset.stockUrl).replace(/\/0$/, `/${Number(selectedItem.item_id)}`);
-      const data = await api(url);
+      const url = String(app.dataset.stockUrl).replace(/\/0$/, `/${String(selectedItem.item_id)}`);
+      const data = await api(url, {signal:request.signal});
+      if(request.signal.aborted)return;
       sources = data.results || [];
-      const byId = new Map(sources.map((row) => [Number(row.allocation_id), row]));
+      const byId = new Map(sources.map((row) => [String(row.allocation_id), row]));
       draftSelection.clear();
       for (const saved of restoreLines || []) {
-        const source = byId.get(Number(saved.allocation_id));
+        const source = byId.get(String(saved.allocation_id));
         const quantity = Number(saved.quantity || 0);
         if (source && quantity > 0 && quantity <= Number(source.available_qty || 0)) {
-          draftSelection.set(Number(saved.allocation_id), {...source, quantity});
+          draftSelection.set(String(saved.allocation_id), {...source, quantity});
         }
       }
       renderSources();
@@ -145,6 +152,7 @@
         showError('Some previously selected stock is no longer Available. Review and allocate the exact Booking Quantity again.');
       }
     } catch (error) {
+      if(request.signal.aborted)return;
       stockStatus.textContent = 'Unable to load stock.';
       showError(error.message);
       syncCounter();
@@ -152,11 +160,11 @@
   };
 
   const selectReplacementItem = async (item, {restoreLines = [], initialRestore = false} = {}) => {
-    if (Number(item.item_id) === originalItemId) {
+    if (String(item.item_id) === originalItemId) {
       showError('Replacement Delivery Item must be different from the ordered Item.');
       return;
     }
-    if (!initialRestore && selectedItem && Number(selectedItem.item_id) !== Number(item.item_id)) {
+    if (!initialRestore && selectedItem && String(selectedItem.item_id) !== String(item.item_id)) {
       draftSelection.clear();
       invalidatePersistedAllocation();
     }
@@ -216,8 +224,8 @@
   stockBody.addEventListener('change', (event) => {
     const row = event.target.closest('tr[data-source-id]');
     if (!row) return;
-    const sourceId = Number(row.dataset.sourceId);
-    const source = sources.find((item) => Number(item.allocation_id) === sourceId);
+    const sourceId = String(row.dataset.sourceId);
+    const source = sources.find((item) => String(item.allocation_id) === sourceId);
     const check = row.querySelector('[data-source-check]');
     const input = row.querySelector('[data-source-qty]');
     if (event.target.matches('[data-source-check]')) {
@@ -245,8 +253,8 @@
   stockBody.addEventListener('input', (event) => {
     if (!event.target.matches('[data-source-qty]')) return;
     const row = event.target.closest('tr[data-source-id]');
-    const sourceId = Number(row.dataset.sourceId);
-    const source = sources.find((item) => Number(item.allocation_id) === sourceId);
+    const sourceId = String(row.dataset.sourceId);
+    const source = sources.find((item) => String(item.allocation_id) === sourceId);
     const check = row.querySelector('[data-source-check]');
     let quantity = Math.max(0, Number(event.target.value || 0));
     const currentWithout = [...draftSelection.entries()]
@@ -267,6 +275,7 @@
     if (reselectStock) return;
     const next = radio.value;
     if (next === mode) return;
+    stockRequest?.abort();
     mode = next;
     draftSelection.clear();
     sources = [];
@@ -295,23 +304,23 @@
       showError(`Allocation total must equal Quantity To Book exactly (${fmt(targetQty)}).`);
       return;
     }
-    if (mode === 'REPLACEMENT' && (!selectedItem?.item_id || Number(selectedItem.item_id) === originalItemId)) {
+    if (mode === 'REPLACEMENT' && (!selectedItem?.item_id || String(selectedItem.item_id) === originalItemId)) {
       showError('Select a valid Replacement Delivery Item.');
       return;
     }
     const lines = [...draftSelection.values()].map((row) => ({
-      allocation_id: Number(row.allocation_id),
+      allocation_id: String(row.allocation_id),
       quantity: Number(row.quantity),
-      inventory_id: Number(row.inventory_id),
+      inventory_id: String(row.inventory_id),
       inventory_ref: row.inventory_ref,
-      item_id: Number(row.item_id),
+      item_id: String(row.item_id),
       item_code: row.item_code,
       nupco_code: row.nupco_code,
       item_name: row.item_name,
       batch: row.batch, flavour:row.flavour,
       mfg_date: row.mfg_date,
       exp_date: row.exp_date,
-      location_id: Number(row.location_id),
+      location_id: String(row.location_id),
       main_location: row.main_location,
       rack: row.rack,
       available_qty: Number(row.available_qty),
@@ -335,7 +344,7 @@
           } : {
             lines: lines.map((row) => ({allocation_id: row.allocation_id, quantity: row.quantity})),
             fulfillment_mode: mode,
-            replacement_item_id: mode === 'REPLACEMENT' ? Number(selectedItem.item_id) : null,
+            replacement_item_id: mode === 'REPLACEMENT' ? String(selectedItem.item_id) : null,
           }),
         });
         window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Batch allocation completed successfully.');
@@ -358,7 +367,7 @@
       target_qty: targetQty,
       allocated_qty: allocated,
       fulfillment_mode: mode,
-      replacement_item_id: mode === 'REPLACEMENT' ? Number(selectedItem.item_id) : null,
+      replacement_item_id: mode === 'REPLACEMENT' ? String(selectedItem.item_id) : null,
       replacement_item_name: mode === 'REPLACEMENT' ? selectedItem.item_name : null,
       replacement_item_code: mode === 'REPLACEMENT' ? (selectedItem.item_code || '') : null,
       lines,
@@ -373,7 +382,7 @@
     if (reselectStock) {
       mode = 'NORMAL';
       modes.forEach((radio) => { radio.disabled = true; });
-      selectedItem = {item_id: Number(app.dataset.approvedItemId), item_name: app.dataset.approvedItemName || 'Approved Item'};
+      selectedItem = {item_id: String(app.dataset.approvedItemId), item_name: app.dataset.approvedItemName || 'Approved Item'};
       replacementSelector.hidden = true;
       await loadStock();
       syncCounter();
@@ -384,7 +393,7 @@
       modes.forEach((radio) => { radio.checked = radio.value === mode; });
       if (mode === 'REPLACEMENT') {
         replacementSelector.hidden = false;
-        const replacementId = Number(app.dataset.initialReplacementId || 0);
+        const replacementId = String(app.dataset.initialReplacementId || '');
         if (replacementId) {
           await selectReplacementItem({
             item_id: replacementId,
@@ -413,7 +422,7 @@
       if (mode === 'REPLACEMENT') {
         replacementSelector.hidden = false;
         await selectReplacementItem({
-          item_id: Number(saved.replacement_item_id),
+          item_id: String(saved.replacement_item_id),
           item_name: saved.replacement_item_name || 'Replacement Item',
           item_code: saved.replacement_item_code || '',
         }, {restoreLines: saved.lines || [], initialRestore: true});

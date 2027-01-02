@@ -4,20 +4,22 @@ window.APEX_MODULE_LOADING_CONFIG={{ module_loading|tojson }};
 window.APEX_MODULE_LOADING_CONFIG.registerPreparation={{ (page_info_configuration and page_info_configuration.initial_enabled|default(true))|tojson }};
 window.APEX_MODULE_LOADING_STARTED=performance.now();
 document.documentElement.dataset.moduleLoading='loading';
-// The browser may still be downloading the tab controller and page scripts.
-// Only report a shell when the artwork can actually paint. Never reveal a table here.
+// The parent spans the outgoing frame, document download and all essential
+// work. This document must not start another copy of the visible animation.
+const apexLoadingHost = window.frameElement?.id?.startsWith('apexView-') && parent.ApexTabHost;
+const apexArrival = apexLoadingHost?.arriving?.(window,document);
+if(apexArrival){
+  document.documentElement.dataset.hostedLoading='true';
+  window.APEX_MODULE_LOADING_CONFIG.label=apexArrival;
+}
 window.ApexLoadingPhase = function(phase) {
-  if (window.frameElement?.id?.startsWith('apexView-'))
-    parent.ApexTabHost?.presenting?.(window, document, phase);
+  delete document.documentElement.dataset.hostedLoading;
+  apexLoadingHost?.presenting?.(window, document, phase);
 };
 window.ApexLoadingShell = function(){
+  if(apexArrival)return;
   const header=document.querySelector('.topbar');
   if(header) document.getElementById('apexErpContainer')?.style.setProperty('--apex-module-header-height',Math.ceil(header.getBoundingClientRect().height)+'px');
-  requestAnimationFrame(function(){
-    const node=document.getElementById('apexModuleLoading');
-    if (!node?.hidden && node?.offsetHeight && getComputedStyle(node).visibility!=='hidden'
-        && !document.documentElement.dataset.workspaceTransition) window.ApexLoadingPhase('shell');
-  });
 };
 window.addEventListener('error',function(event){
   const target=event.target;

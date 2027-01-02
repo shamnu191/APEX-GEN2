@@ -12,7 +12,7 @@ import re
 from uuid import uuid4
 
 from flask import current_app
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import func, or_, select
 
 from ...core.delivery_cost_access import item_cost_visibility_predicate
 from ...core.timezone import business_today
@@ -26,7 +26,6 @@ from ..guarantee_letters import access as gl_access
 from ..inventory.internal_movements import lock_inventory_receipts
 from ..inventory.models import InventoryReceipt as Receipt, InventoryReceiptLocation as Position
 from ..inventory.physical_export import shelf_life_fraction
-from ..items.excel_units import label_history
 from ..items.models import Item
 from ..locations.models import Location
 from ..operations import booking_services
@@ -100,20 +99,11 @@ def _source_line(row, line):
 
 def _sources(actor, item_ids, positions=None):
     """Use the native ASN FEFO eligibility, warehouse and unit boundaries."""
-    src = eligible_sources(None, sorted(item_ids)).where(item_cost_visibility_predicate(actor))
-    allowed = getattr(actor, 'warehouse_ids', None)
-    if allowed is not None:
-        src = src.where(Location.warehouse_id.in_(allowed))
+    from ..transfer_out.queries import product_source_scope
+    src = product_source_scope(eligible_sources(None, sorted(item_ids)), actor)
     if positions is not None:
         src = src.where(src.selected_columns.allocation_id.in_(positions))
-    # Preserve approved label corrections. A different physical unit is never
-    # a conversion, and must be filtered before counting or paging.
-    aliases = [(item, previous, new) for item, (new, codes) in label_history(db.session, item_ids).items()
-               for previous in codes]
-    units = [Receipt.stock_uom.is_(None), Receipt.stock_uom == func.coalesce(Item.stock_uom, 'H87')]
-    if aliases:
-        units.append(tuple_(Receipt.item_id, Receipt.stock_uom, Item.stock_uom).in_(aliases))
-    return src.where(or_(*units)).subquery('coordinator_sources')
+    return src.add_columns(Item.stock_uom.label("source_unit")).subquery("coordinator_sources")
 
 
 def stock(row, line, actor, params):
@@ -122,7 +112,8 @@ def stock(row, line, actor, params):
         _new_rights(actor)
         asn.validate_asn_line(_source_line(row, line))
         page = whole(params.get('page', 1), 'Page')
-        src = _sources(actor, [line.item_id])
+        from ..items.stock_match import expand
+        src = _sources(actor, expand([line.item_id]))
         offset = (page - 1) * _PAGE_SIZE
         if offset > 2**63 - 1:
             raise ValueError('Invalid page number.')
@@ -138,6 +129,7 @@ def stock(row, line, actor, params):
             value = {key: source[key] for key in ('allocation_id', 'inventory_id', 'location_id',
                      'batch', 'mfg_date', 'exp_date', 'warehouse_code', 'location', 'available_qty')}
             value.update({key: part.get(key) for key in ('item_code', 'item_name', 'flavour')})
+            value.update(source_item_id=str(part['item_id']), uom="PCS" if part['source_unit'] == "H87" else part['source_unit'])
             mfg, exp = part['mfg_date'], part['exp_date']
             value['shelf_life'] = (f'{100 * shelf_life_fraction(mfg, exp, today):.2f}%'
                                    if mfg and exp and mfg < exp else '—')
@@ -219,12 +211,14 @@ def _validate_sources(actor, plans, *, lock):
     aids = sorted({aid for plan in plans for aid in plan.entries})
     if len(aids) > 10000:
         raise ValueError('Select no more than 10,000 stock positions in one response.')
+    from ..items.stock_match import resolve
+    members = resolve(item_ids, lock=lock)
     if lock:
         # Acquire every receipt root and position in canonical order, including
         # where two different POs use the very same lot. Re-read after waiting.
         receipt_ids = db.session.scalars(select(Position.receipt_id).where(Position.id.in_(aids)))
         lock_inventory_receipts(receipt_ids)
-    src = _sources(actor, item_ids, aids)
+    src = _sources(actor, set().union(*members.values()), aids)
     sources = {int(s['allocation_id']): s for s in db.session.execute(select(src)).mappings()}
     demand = Counter()
     for plan in plans:
@@ -233,7 +227,11 @@ def _validate_sources(actor, plans, *, lock):
         with _on_line(plan.line.id):
             if not set(plan.entries).issubset(sources):
                 raise ValueError('A selected batch or location is unavailable. Review the batch selection.')
-            selected = [sources[k] for k in plan.entries]
+            owner = plan.line.item_id
+            if any(sources[k]['item_id'] not in members[owner] for k in plan.entries):
+                raise ValueError('Select eligible batches for this PO product and unit.')
+            selected = [dict(sources[k], source_item_id=sources[k]['item_id'], item_id=owner)
+                        for k in plan.entries]
             validate_fefo({plan.line.item_id: selected}, plan.targets, plan.entries, complete=True)
             for source in selected:
                 amount = demand[int(source['allocation_id'])]

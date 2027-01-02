@@ -12,7 +12,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking,Op
 from SIERRA_HEALTHCARE.app.modules.operations import booking_services as canonical
 from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import remaining_allocation, booking_physical_outstanding
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import can_access_operations_line
-from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import source_rows,serialize_source,lock_fefo_sources
+from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import matching_source_rows,serialize_source,lock_matching_sources
 from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import normalize_draft,validate_fefo,fefo_proposal
 from . import services
 from .access import require_action
@@ -24,7 +24,7 @@ ALLOCATABLE=('Approved',)
 
 def sources(booking):
     return [{'group_id':str(a.id),'source_id':str(s.id),'allocation_id':str(s.inventory_allocation_id),
-        'inventory_id':str(s.inventory_receipt_id),'location_id':str(s.location_id),'item_id':str(a.item_id),
+        'inventory_id':str(s.inventory_receipt_id),'location_id':str(s.location_id),'item_id':str(a.item_id),'source_item_id':str(s.inventory_receipt.item_id),'uom':('PCS' if s.inventory_receipt.stock_uom=='H87' else s.inventory_receipt.stock_uom),
         'warehouse_id':str(s.location.warehouse_id or ''),'warehouse':s.location.warehouse.warehouse_name if s.location.warehouse else s.location.warehouse_code,
         'warehouse_code':s.location.warehouse_code,'batch':s.inventory_receipt.batch,
         'item_name':s.inventory_receipt.stock_name,'item_code':s.inventory_receipt.stock_code,
@@ -236,18 +236,32 @@ def update(user,asn_id,data):
     if changes:
         ids={aid for c in changes.values() for aid in c['entries']}
         ids.update(int(s['allocation_id']) for c in changes.values() for s in sources(c['booking']) if s['status']=='ACTIVE')
-        lock_fefo_sources(None,tuple(sorted({c['booking'].item_id for c in changes.values()})),tuple(sorted(ids)))
+        lock_matching_sources(None,tuple(sorted({c['booking'].item_id for c in changes.values()})),tuple(sorted(ids)))
     for bid,c in sorted(changes.items()):
         if c['mode'] in ('remove','replace'):
             canonical.release_active_booking_allocation(booking=c['booking'],actor_id=user.id,
                 reason='ASN batch allocation '+('replaced' if c['mode']=='replace' else 'removed')+' through ASN Update')
     db.session.flush()
+    # Re-read selected positions together after all releases. Validate each
+    # exact receipt/location and one shared balance before creating any group.
+    chosen={aid for c in changes.values() for aid in c['entries']}
+    positions=defaultdict(list)
+    if chosen:
+        requested={c['booking'].item_id for c in changes.values() if c['entries']}
+        for row in matching_source_rows(None,requested,actor=user,allocation_ids=chosen):
+            positions[(row['warehouse_id'],row['item_id'])].append(row)
+    spent=defaultdict(int)
     for bid,c in sorted(changes.items()):
         if c['mode']=='remove':continue
         b=c['booking']
         for wid,selected in sorted(c['groups'].items()):
             target=sum(e['quantity'] for e in selected.values())
-            validate_fefo({b.item_id:source_rows(wid,[b.item_id])},{b.item_id:target},selected,complete=True)
+            rows=[dict(s,available_qty=int(s['available_qty'])-spent[s['allocation_id']])
+                  for s in positions[(wid,b.item_id)] if s['allocation_id'] in selected]
+            validate_fefo({b.item_id:rows},{b.item_id:target},selected,complete=True)
+            for key,entry in selected.items():spent[key]+=entry['quantity']
+    for bid,c in sorted(changes.items()):
+        if c['mode']=='remove':continue
         canonical.allocate_booking_stock(booking_id=bid,actor_id=user.id,allow_partial=True,
             lines=[{'allocation_id':aid,'quantity':r['quantity']} for aid,r in sorted(c['entries'].items())])
     if 'delivery_date' in data:
@@ -299,7 +313,7 @@ def preview_sources(user,asn_id,data):
             amount=services.whole(row.get('quantity'),'Draft Quantity');aid=services.whole(row.get('allocation_id'),'Source')
             if owner!=bid:used[aid]+=amount
             elif services.whole(row.get('warehouse_id'),'Warehouse')!=wid:other_warehouses+=amount
-    rows=[dict(r) for r in source_rows(wid,[b.item_id],exclude_booking_ids=tuple(sorted(released)))]
+    rows=[dict(r) for r in matching_source_rows(wid,[b.item_id],actor=user,exclude_booking_ids=tuple(sorted(released)))]
     for row in rows:
         row['capacity_qty']=int(row['available_qty'])
         row['available_qty']=max(0,row['capacity_qty']-used[int(row['allocation_id'])])

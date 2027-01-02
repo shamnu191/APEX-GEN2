@@ -58,6 +58,9 @@ def booking_positions_statement(user=None, *, booking_ids=None, allocation_ids=N
         .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==I.id)
         .outerjoin(issued,(issued.c.transfer_out_id==B.transfer_out_id)&(issued.c.source_id==position.inventory_allocation_id))
         .where(A.status=='ACTIVE',quantity>0,InventoryStockRemoval.id.is_(None),I.inventory_reset_run_id.is_(None)))
+    allowed = getattr(user, 'warehouse_ids', None)
+    if allowed is not None:
+        stmt = stmt.where(position.location_id.in_(select(Location.id).where(Location.warehouse_id.in_(allowed))))
     if booking_ids is not None:stmt=stmt.where(B.id.in_(booking_ids))
     if allocation_ids is not None:stmt=stmt.where(position.inventory_allocation_id.in_(allocation_ids))
     if item_ids is not None:stmt=stmt.where(I.item_id.in_(item_ids))
@@ -78,6 +81,9 @@ def direct_positions_statement(user=None, *, allocation_ids=None,item_ids=None):
         H.id.label('group_id')).select_from(Q).join(D,D.id==Q.line_id).join(H,H.id==D.allocation_id)
         .join(I,I.id==Q.inventory_receipt_id).outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==I.id)
         .where(H.status=='ACTIVE',Q.allocated_qty>0,InventoryStockRemoval.id.is_(None),I.inventory_reset_run_id.is_(None)))
+    allowed = getattr(user, 'warehouse_ids', None)
+    if allowed is not None:
+        stmt = stmt.where(Q.location_id.in_(select(Location.id).where(Location.warehouse_id.in_(allowed))))
     # Direct entries have no authorized Sales Area assignment.
     if user is not None and scope_for_user(user).restricted:stmt=stmt.where(false())
     if allocation_ids is not None:stmt=stmt.where(Q.inventory_allocation_id.in_(allocation_ids))

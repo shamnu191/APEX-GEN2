@@ -285,13 +285,15 @@ def _draft_lots(records, splits, actor):
     warehouses = getattr(actor, 'warehouse_ids', None)
     if warehouses is not None:
         stmt = stmt.where(Location.warehouse_id.in_(warehouses))
-    sources = {s.id:s for s in db.session.execute(stmt)}
+    from ..items.stock_match import receipt_compatible, resolve
+    members = resolve(records[k].item for k in splits)
+    sources = {s.id:s for s in db.session.execute(stmt.where(receipt_compatible(Receipt, work.Item)))}
     for key, parts in splits.items():
         line = records[key]
         for aid, part in parts.items():
             s = sources.get(aid)
             if (not s or s.receipt_id != part['inventory_id'] or s.location_id != part['location_id']
-                    or s.item_id != line.item):
+                    or s.item_id not in members[line.item]):
                 raise work.BookingError('Check the saved receipt and location for this request line.', key, 409)
             line.lots.append(Lot(aid, s.receipt_id, s.location_id, part['quantity'],
                                  s.batch, s.mfg_date, s.exp_date))
@@ -315,7 +317,8 @@ def _booking_lots(records, bindings, actor=None):
         .join(A, and_(A.operations_booking_id == Booking.id, A.operations_entry_id == Booking.operations_entry_id,
                       A.item_id == Booking.item_id))
         .join(S, S.allocation_id == A.id)
-        .join(Receipt, and_(Receipt.id == S.inventory_receipt_id, Receipt.item_id == A.item_id))
+        .join(Receipt, Receipt.id == S.inventory_receipt_id)
+        .join(Position, and_(Position.id == S.inventory_allocation_id, Position.receipt_id == Receipt.id))
         .join(Location, Location.id == S.location_id)
         .where(Booking.id.in_(ids), A.created_at <= cutoff, S.created_at <= cutoff,
                or_(A.released_at.is_(None), A.released_at > min(v[2] for v in bindings.values())))

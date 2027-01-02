@@ -171,7 +171,10 @@
     reset(){}, documents(){},
     stock(value){ document.getElementById('opsDetailStockStatus').textContent=value||'—'; },
     line(row){
-      this.stock(row.stock_status);
+      const quantity = row.eligible_stock_qty != null ?
+        ' · ' + BigInt(row.eligible_stock_qty).toLocaleString() + ' ' + (row.stock_unit || '') : '';
+      this.stock((row.stock_status || '—') + quantity +
+        (row.other_stock_units ? ' · Other units excluded' : ''));
       document.getElementById('opsDetailTitle').textContent=['ID '+row.id,row.po_number,row.line_number].join(' · ');
     }
   };

@@ -72,9 +72,9 @@ async function loadBatches(page=1,size=10){
  if($('glBatchLine').value!==requested)return;
  batchPage=data.page;batchSize=data.per_page;const body=$('glBatchRows');body.replaceChildren();
  for(const batch of data.rows){
-  const other=[...lines.values()].filter(l=>l.id!==line.id&&l.item_id===line.item_id).reduce((total,l)=>total+[...l.batches.values()].filter(b=>b.batch===batch.batch&&b.mfg_date===batch.mfg_date&&b.exp_date===batch.exp_date).reduce((n,b)=>n+BigInt(b.quantity),0n),0n);
+  const other=[...lines.values()].filter(l=>l.id!==line.id).reduce((total,l)=>total+[...l.batches.values()].filter(b=>b.id===batch.id&&b.batch===batch.batch&&b.mfg_date===batch.mfg_date&&b.exp_date===batch.exp_date).reduce((n,b)=>n+BigInt(b.quantity),0n),0n);
   const eligible=BigInt(batch.available_qty)>other?BigInt(batch.available_qty)-other:0n;
-  const tr=node('tr');tr.id='glBatch-'+line.id+'-'+batch.id;tr.append(node('td',batch.batch),node('td',batch.mfg_date),node('td',batch.exp_date),node('td',format(eligible),'num'));
+  const tr=node('tr');tr.id='glBatch-'+line.id+'-'+batch.id;tr.append(node('td',[batch.batch,...(batch.source_codes||[]),batch.uom].filter(Boolean).join(' · ')),node('td',batch.mfg_date),node('td',batch.exp_date),node('td',format(eligible),'num'));
   const input=node('input');input.id='glBatchQuantity-'+line.id+'-'+batch.id;input.type='text';input.inputMode='numeric';input.pattern='[0-9]*';input.className='gl-quantity';input.value=line.batches.get(batch.id)?.quantity||'';input.placeholder='0';input.setAttribute('aria-label','Selected quantity for batch '+batch.batch);
   input.oninput=()=>{review=null;input.setCustomValidity('');try{const amount=input.value.trim()?qty(input.value,true):0n;if(amount>eligible)throw Error('Selected quantity exceeds current eligible stock.');if(amount===0n)line.batches.delete(batch.id);else line.batches.set(batch.id,{...batch,quantity:amount.toString()});selectedBatches();}catch(error){input.setCustomValidity(error.message);}};
   const cell=node('td',null,'num');cell.append(input);tr.append(cell,node('td',batch.position_count));body.append(tr);

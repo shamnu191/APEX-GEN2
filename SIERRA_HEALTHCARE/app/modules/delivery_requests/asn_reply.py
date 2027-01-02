@@ -21,7 +21,7 @@ from ..operations.models import (
     OperationsBooking as Booking, OperationsBookingHeader as Header,
     OperationsBatchAllocation as Allocation, OperationsBatchAllocationLine as Batch,
 )
-from ..operations_stock_holdings.queries import serialize_source, source_rows
+from ..operations_stock_holdings.queries import serialize_source, source_order
 from ..warehouses.models import Warehouse
 from .models import (
     DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_REVISION, DELIVERY_REQUEST_UNABLE_TO_SUPPLY,
@@ -65,17 +65,30 @@ def stock_source_page(row, actor, key, warehouse, page):
     if not row.is_po_delivery or line is None or not line.operations_entry:
         raise DeliveryRequestOfferError('Choose a line of this PO Delivery Request.')
     asn.validate_asn_line(line.operations_entry)
+    allowed = getattr(actor, 'warehouse_ids', None)
     warehouses = [{'id': str(identity), 'code': code} for identity, code in db.session.execute(
-        select(Warehouse.id, Warehouse.warehouse_code).where(Warehouse.is_active.is_(True))
+        select(Warehouse.id, Warehouse.warehouse_code).where(Warehouse.is_active.is_(True),
+            Warehouse.id.in_(allowed) if allowed is not None else True)
         .order_by(Warehouse.warehouse_code))]
     if not warehouse:
         return {'ok': True, 'warehouses': warehouses}
     if str(warehouse) not in {w['id'] for w in warehouses}:
         raise ValueError('Choose an active Warehouse.')
     page = asn.whole(page, 'Page')
-    sources = source_rows(int(warehouse), [line.item_id])
-    return {'ok': True, 'rows': [serialize_source(s) for s in sources[(page-1)*10:page*10]],
-            'page': page, 'pages': max(1, (len(sources)+9)//10)}
+    from .coordinator_booking import _sources
+    from ..items.stock_match import expand
+    active = _sources(actor, expand([line.item_id]))
+    stmt = select(active, func.count().over().label("total")).where(active.c.warehouse_id == int(warehouse))
+    offset = (page-1)*10
+    if offset > 2**63-1:
+        raise ValueError("Invalid page.")
+    sources = db.session.execute(stmt.order_by(*source_order(active.c)).offset(offset).limit(10)).mappings().all()
+    if not sources and page > 1:
+        raise ValueError("Stock changed. Reopen the available batches.")
+    total = int(sources[0]["total"]) if sources else 0
+    return {'ok': True, 'rows': [serialize_source(dict(s, item_id=line.item_id, source_item_id=s["item_id"]))
+                                 for s in sources], 'total': total,
+            'page': page, 'pages': max(1, (total+9)//10)}
 
 
 def lock_number(actor, payload):

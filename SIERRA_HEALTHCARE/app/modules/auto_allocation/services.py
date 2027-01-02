@@ -139,8 +139,9 @@ def _calculation_data(user, ids, *, lines=None, raw_sources=None):
     raw_sources = queries.source_rows([line.item_id for line in lines if line.item_id is not None]) if raw_sources is None else raw_sources
     totals = {}
     for source in raw_sources:
-        item_id = int(source["item_id"])
-        totals[item_id] = totals.get(item_id, 0) + int(source["available_qty"])
+        for target in source.get("eligible_item_ids", [source["item_id"]]):
+            item_id = int(target)
+            totals[item_id] = totals.get(item_id, 0) + int(source["available_qty"])
     payloads = []
     for line in lines:
         q = quantities.get(int(line.id))
@@ -161,7 +162,10 @@ def source_payloads(raw_sources):
     """Shared immutable presentation of canonical eligible source identities."""
     sources = []
     for row in raw_sources:
-        sources.append({"allocation_id": str(row["allocation_id"]), "inventory_id": str(row["inventory_id"]),
+        sources.append({"stock_pool_id":str(row.get("stock_pool_id") or row["item_id"]),
+                        "eligible_item_ids":row.get("eligible_item_ids",[str(row["item_id"])]),
+                        "item_code":row.get("item_code"), "source_unit":row.get("source_unit"),
+                        "flavour":row.get("flavour"), "allocation_id": str(row["allocation_id"]), "inventory_id": str(row["inventory_id"]),
                         "item_id": str(row["item_id"]), "location_id": str(row["location_id"]),
                         "warehouse_id": str(row["warehouse_id"]) if row.get("warehouse_id") is not None else None,
                         "warehouse": row.get("warehouse_code") or "", "location": " / ".join(str(row.get(k) or "") for k in ("main_location", "rack", "level")).strip(" /"),
@@ -289,7 +293,7 @@ def workspace_result(user, ids, entries, context, token, *, page=1, per_page=10,
     # Even a fresh first-due plan starts with no automatically selected row.
     proposal = preview(user, ids, token, context=context, entries=entries, global_result=result)
     # Bounded per-item display; never add incompatible units into a single total.
-    visible_items = {row.get("item_id") for row in rows + proposal["rows"]}
+    visible_items = {row.get("stock_pool_id",row.get("item_id")) for row in rows + proposal["rows"]}
     # Include a bounded list of all planned item pools, including completely
     # unallocated pools that have no funded row on this page.
     labels = {row.get("item_id"): row for row in result["rows"]}
@@ -308,7 +312,7 @@ def workspace_result(user, ids, entries, context, token, *, page=1, per_page=10,
             "pools": pools[:50], "pool_count": len(pools), "plan_digest": result["digest"],
             "manual_quantities": context["manual_quantities"], "page_token": page_token,
             "plan_summary": {"funded_lines": len(result["funded"]),
-                "funded_items": len({row["item_id"] for row in result["funded"]}),
+                "funded_items": len({row.get("stock_pool_id",row["item_id"]) for row in result["funded"]}),
                 "candidate_lines": sum(bool(row.get("in_applied_scope")) for row in result["rows"]),
                 "stock_pools": len(result["pools"]), "status": "PROPOSED / NOT YET BOOKED"}}
 
@@ -542,19 +546,18 @@ def confirm(user, ids, entries, context, token, review_token, version=None):
     if len(locked) != len(ids):
         raise ProposalChanged("A selected PO line is no longer available. Recheck the allocation.")
     item_ids = sorted({line.item_id for line in locked if line.item_id is not None})
-    eligible_sources = queries.source_rows(item_ids)
+    eligible_sources = queries.source_rows(item_ids,lock=True,user=user)
     candidate_source_ids = sorted({int(row["allocation_id"]) for row in eligible_sources})
     receipt_ids = sorted({int(row["inventory_id"]) for row in eligible_sources})
-    # Lock current eligible sources, not every historical/removed receipt of an
-    # item. Canonical allocation rechecks each final source under its own lock.
+    # Match the receipt-root then ordered-position lock sequence used by
+    # Warehouse, ASN and transfer posting. Re-read the full plan after waiting.
+    if receipt_ids:
+        from ..inventory.internal_movements import lock_inventory_receipts
+        lock_inventory_receipts(receipt_ids)
     if candidate_source_ids:
         list(db.session.scalars(select(InventoryReceiptLocation.id)
             .where(InventoryReceiptLocation.id.in_(candidate_source_ids)).order_by(InventoryReceiptLocation.id)
             .with_for_update()))
-    # Metadata can change eligibility too. Re-read after these locks, not before.
-    if receipt_ids:
-        list(db.session.scalars(select(InventoryReceipt.id).where(InventoryReceipt.id.in_(receipt_ids))
-                                .order_by(InventoryReceipt.id).with_for_update()))
     final_plan = global_plan(user, context, ids)
     rows = selected_plan_rows(final_plan, ids)
     if rules.proposal_digest(rows) != signed_review["digest"]:

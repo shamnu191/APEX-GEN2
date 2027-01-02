@@ -135,7 +135,7 @@ window.ApexASNEditorMount=function(root){
     $('asnSelected').replaceChildren();if(!current)return;
     const state=getState(current);
     for(const [id,row] of state.selected){
-      const tr=el('tr');cell(tr,row.warehouse_code+' · '+row.location);cell(tr,(row.flavour ? [row.batch, row.flavour, row.item_code].join(" · ") : row.batch));cell(tr,(row.mfg_date||'—')+' / '+(row.exp_date||'—'));
+      const tr=el('tr');cell(tr,row.warehouse_code+' · '+row.location);cell(tr,[row.batch, row.flavour, row.item_code, row.uom].filter(Boolean).join(" · "));cell(tr,(row.mfg_date||'—')+' / '+(row.exp_date||'—'));
       const input=el('input');input.type='number';input.min='1';input.step='1';input.value=row.quantity;input.setAttribute('aria-label','Selected Quantity '+row.batch);
       input.oninput=()=>{try{const qty=number(input.value);if(qty>available(row,state.id)||total(state)-number(row.quantity)+qty>remaining(state))throw Error('Selected quantity exceeds eligible stock or Remaining to Allocate.');row.quantity=String(qty);input.setCustomValidity('');$('asnError').hidden=true;}catch(e){input.setCustomValidity(e.message);error(e);}sourceStates();refresh();};
       cell(tr,input,'num');cell(tr,button('Remove',()=>{state.selected.delete(id);selection();refresh();}));$('asnSelected').append(tr);
@@ -163,7 +163,7 @@ window.ApexASNEditorMount=function(root){
     $('asnSources').replaceChildren();const state=getState(current);
     for(const row of value.rows){
       const tr=el('tr');tr.dataset.sourceId=row.allocation_id;tr._source=row;
-      [row.location,(row.flavour ? [row.batch, row.flavour, row.item_code].join(" · ") : row.batch),row.mfg_date||'—',row.exp_date||'—'].forEach(x=>cell(tr,x));cell(tr,fmt(available(row,current)),'num').dataset.sourceAvailable='';
+      [row.location,[row.batch, row.flavour, row.item_code, row.uom].filter(Boolean).join(" · "),row.mfg_date||'—',row.exp_date||'—'].forEach(x=>cell(tr,x));cell(tr,fmt(available(row,current)),'num').dataset.sourceAvailable='';
       const input=el('input');input.type='number';input.min='1';input.step='1';input.setAttribute('aria-label','Quantity to Allocate '+row.batch);cell(tr,input,'num');
       cell(tr,button('Add',()=>{const qty=number(input.value);if(state.selected.has(row.allocation_id))throw Error('This source is already selected. Edit its pending quantity below.');if(qty>available(row,state.id)||total(state)+qty>remaining(state))throw Error('Quantity exceeds eligible stock or Remaining to Allocate.');state.selected.set(row.allocation_id,{...row,quantity:String(qty)});selection();}));$('asnSources').append(tr);
     }

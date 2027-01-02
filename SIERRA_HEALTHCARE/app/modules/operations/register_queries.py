@@ -103,8 +103,10 @@ def line_statement(args, *, user, line_ids=None, order_ids=None, quantities=Fals
         # An explicitly requested stock filter/sort is global. Keep its
         # canonical roll-up independent of low-selectivity computed Sales
         # predicates, which otherwise caused repeated nested inventory scans.
-        available = materialized_cte(available_by_item_statement().cte())
+        available = materialized_cte(available_by_item_statement(user=user).cte())
         stock = func.coalesce(available.c.available_qty,0)
+        if projection is not None:
+            projection['stock_qty'] = stock
         statement = statement.outerjoin(available,available.c.item_id == Line.item_id)
         # Reuse the same status aliases and exact boundaries as the existing UI.
         filtered = legacy._stock_filter(select(Line.id),args,stock)
@@ -141,14 +143,11 @@ def parent_page(args, user):
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
     from SIERRA_HEALTHCARE.app.core.queue_sort import current_order
     from flask import request
-    matching = matching_parent_ids(args,user).subquery('sales_matching_parent_ids')
-    total = int(db.session.scalar(select(func.count()).select_from(matching)) or 0)
     size = list_size('po_page')
     page = max(1,request.args.get('po_page',1,type=int) or 1)
-    if page > max(1,(total + size - 1)//size):
-        page = 1
     order = current_order()
     if order:
+        matching = matching_parent_ids(args,user).subquery('sales_matching_parent_ids')
         statement = select(Order.id).where(Order.id.in_(select(matching.c.operations_order_id)))
         statement = statement.order_by(Order.created_at.asc().nullslast(),Order.id.asc()) if order == 'oldest' else statement.order_by(Order.created_at.desc().nullslast(),Order.id.desc())
     else:
@@ -157,8 +156,19 @@ def parent_page(args, user):
         ranks = lines.with_only_columns(Line.operations_order_id.label('order_id'),
             func.row_number().over(order_by=lines._order_by_clauses).label('line_rank')).order_by(None).subquery('sales_parent_ranks')
         statement = select(ranks.c.order_id).group_by(ranks.c.order_id).order_by(func.min(ranks.c.line_rank),ranks.c.order_id)
-    ids = list(db.session.scalars(statement.limit(size).offset((page-1)*size))) if total else []
-    return Page(ids,page,size,total)
+    selected,page,total = _page_ids(statement,page,size)
+    return Page(selected,page,size,total)
+
+
+def _page_ids(statement,page,size):
+    """Count and select under one snapshot, including expensive stock filters."""
+    window = statement.add_columns(func.count().over().label('matching_count')).limit(size)
+    selected = list(db.session.execute(window.offset((page-1)*size)))
+    if not selected and page > 1:
+        page = 1
+        selected = list(db.session.execute(window))
+    total = int(selected[0].matching_count) if selected else 0
+    return [int(row[0]) for row in selected],page,total
 
 
 def selected_line_page(args, user, order_id, *, page_key='item_page'):
@@ -176,12 +186,9 @@ def selected_line_page(args, user, order_id, *, page_key='item_page'):
                 Line.line_number,Line.item_code,Line.product_description,
                 Item.item_code,Item.item_name,Item.nupco_code))))
     ids = membership.with_only_columns(Line.id).order_by(None)
-    total = int(db.session.scalar(select(func.count()).select_from(ids.subquery())) or 0)
     size = 10
     page = max(1,request.args.get(page_key,request.args.get('page',1,type=int),type=int) or 1)
-    if page > max(1,(total+size-1)//size):
-        page = 1
-    selected = list(db.session.scalars(ids.order_by(*po_line_ordering()).limit(size).offset((page-1)*size))) if total else []
+    selected,page,total = _page_ids(ids.order_by(*po_line_ordering()),page,size)
     rows = []
     if selected:
         statement,_ = line_statement({},user=user,line_ids=selected,eager=True,include_sort=False,prefix='sales_preview')
@@ -196,11 +203,8 @@ def full_line_page(args, user, *, open_line=None):
     size = list_size(default=10)
     membership,_ = line_statement({} if open_line else args,user=user,line_ids=[open_line] if open_line else None)
     ids = membership.with_only_columns(Line.id)
-    total = int(db.session.scalar(select(func.count()).select_from(ids.order_by(None).subquery())) or 0)
     page = max(1,request.args.get('page',1,type=int) or 1)
-    if page > max(1,(total+size-1)//size):
-        page = 1
-    selected = list(db.session.scalars(ids.limit(size).offset((page-1)*size))) if total else []
+    selected,page,total = _page_ids(ids,page,size)
     rows = []
     if selected:
         statement,_ = line_statement({},user=user,line_ids=selected,eager=True,include_sort=False,prefix='sales_full_page')

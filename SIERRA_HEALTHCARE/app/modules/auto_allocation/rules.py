@@ -130,7 +130,8 @@ def _priority_proposal(lines: list[dict], sources: list[dict], threshold=DEFAULT
         if key in balances:
             raise AllocationError("Duplicate canonical stock source in proposal.")
         balances[key] = max(0, int(source["available_qty"]))
-        by_item[str(source["item_id"])].append(dict(source))
+        for target in source.get("eligible_item_ids", [source["item_id"]]):
+            by_item[str(target)].append(dict(source))
     for rows in by_item.values():
         rows.sort(key=lambda r: (r.get("exp_date") or "9999-12-31", r.get("batch") or "",
                                  int(r["inventory_id"]), int(r["allocation_id"])))
@@ -258,7 +259,8 @@ def proposal(lines: list[dict], sources: list[dict], threshold=DEFAULT_MIN_COVER
         if key in balances:
             raise AllocationError("Duplicate canonical stock source in proposal.")
         balances[key] = max(0, int(source["available_qty"]))
-        by_item[str(source["item_id"])].append(source)
+        for target in source.get("eligible_item_ids", [source["item_id"]]):
+            by_item[str(target)].append(source)
     def fefo(row):
         return (row.get("exp_date") or "9999-12-31", row.get("batch") or "",
                 int(row["inventory_id"]), int(row["allocation_id"]))

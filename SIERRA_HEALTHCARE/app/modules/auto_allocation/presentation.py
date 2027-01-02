@@ -33,7 +33,8 @@ def batch_rows(row):
         rules.identity(source.get("inventory_id"), "Inventory receipt")
         rules.identity(source.get("location_id"), "Location")
         qty = units(source.get("qty"))
-        if source_id in seen or qty <= 0 or str(source.get("item_id")) != str(row.get("item_id")):
+        owners = source.get("eligible_item_ids", (str(source.get("item_id")),))
+        if source_id in seen or qty <= 0 or str(row.get("item_id")) not in owners:
             raise rules.AllocationError(RECONCILIATION_ERROR)
         seen.add(source_id)
         normalized = batch_key(source.get("batch"))

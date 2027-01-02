@@ -1,6 +1,7 @@
 from apex_runtime.action_registry import destination as action_destination
 from sqlalchemy import String, cast
 from .flavour_stock import match as flavour_match
+from . import product_scope as products
 from ..items.models import ItemFlavour
 from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import and_, case, exists, func, or_, select, literal
@@ -105,7 +106,8 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
     flag = (flag_status or "").strip().upper()
     if flag in {STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
         stmt = stmt.where(InventoryReceipt.stock_issue_status == flag)
-    if warehouse_id:
+    permitted = products.warehouse_scope()
+    if warehouse_id or getattr(products.viewer(), 'warehouse_ids', None) is not None:
         warehouse_match = exists(
             select(1)
             .select_from(location_balances)
@@ -113,7 +115,7 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
             .where(
                 location_balances.c.receipt_id == InventoryReceipt.id,
                 location_balances.c.remaining_qty > 0,
-                Location.warehouse_id == int(warehouse_id),
+                permitted, Location.warehouse_id == int(warehouse_id) if warehouse_id else True,
             )
         )
         stmt = stmt.where(warehouse_match)
@@ -127,21 +129,21 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
             .where(
                 location_balances.c.receipt_id == InventoryReceipt.id,
                 location_balances.c.remaining_qty > 0,
-                or_(Location.main_location.ilike(pattern), Location.rack.ilike(pattern), Location.level.ilike(pattern), Location.aisle_name.ilike(pattern)),
+                permitted, or_(Location.main_location.ilike(pattern), Location.rack.ilike(pattern), Location.level.ilike(pattern), Location.aisle_name.ilike(pattern)),
             )
         )
         stmt = stmt.where(
             or_(
                 inventory_search(InventoryReceipt.inventory_ref, pattern),
                 InventoryReceipt.batch.ilike(pattern),
-                Item.item_code.ilike(pattern), flavour_match(pattern),
-                Item.item_name.ilike(pattern),
+                products.code_match(pattern), flavour_match(pattern),
                 PurchaseOrder.po_ref.ilike(pattern),
                 WarehouseReceipt.receipt_ref.ilike(pattern),
                 incoming_source_match(InventoryReceipt.warehouse_receipt_id, pattern),
                 location_match,
             )
         )
+    stmt = stmt.where(products.item_scope())
     return action_destination((_with_list_relations(stmt).order_by(InventoryReceipt.created_at.desc(), InventoryReceipt.id.desc())), 'inventory_receipt', InventoryReceipt.id)
 
 
@@ -192,7 +194,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             func.sum(balances.c.on_hold_qty).label("on_hold_qty"),
             func.sum(balances.c.held_stock_qty).label("held_stock_qty"),
             func.sum(balances.c.allocated_qty).label("allocated_qty"),
-            func.sum(balances.c.available_qty).label("available_qty"),
+            func.sum(products.eligible_quantity(balances)).label("available_qty"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
@@ -207,6 +209,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         .join(Location, Location.id == balances.c.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(
+            products.warehouse_scope(), products.item_scope(),
             ~exists(
                 select(1)
                 .select_from(InventoryStockRemoval)
@@ -341,6 +344,12 @@ def inventory_export_statement(search: str = ""):
 
 
 
+def _summary_search(pattern):
+    return or_(inventory_search(InventoryReceipt.inventory_ref,pattern),
+               products.code_match(pattern),flavour_match(pattern),
+               Supplier.name.ilike(pattern))
+
+
 def _inventory_summary_conditions(
     balances,
     *,
@@ -360,6 +369,7 @@ def _inventory_summary_conditions(
     """Shared predicates for Inventory Summary and its on-demand detail."""
     conditions = [
         balances.c.remaining_qty > 0 if include_physical else True,
+        products.warehouse_scope(), products.item_scope(),
         ~exists(
             select(1)
             .select_from(InventoryStockRemoval)
@@ -381,13 +391,7 @@ def _inventory_summary_conditions(
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
-        conditions.append(or_(
-            inventory_search(InventoryReceipt.inventory_ref,pattern),
-            Item.item_code.ilike(pattern), flavour_match(pattern),
-            (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
-            Item.item_name.ilike(pattern),
-            Supplier.name.ilike(pattern),
-        ))
+        conditions.append(_summary_search(pattern))
     batch_q = (batch or "").strip()
     if batch_q:
         conditions.append(InventoryReceipt.batch.ilike(f"%{batch_q}%"))
@@ -461,10 +465,9 @@ def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name:
 def _inventory_summary_position_commitments(item_id: int, user):
     """Two independent ACTIVE, permission-scoped aggregates per stock allocation ID.
 
-    These reflect physical reservations only when the Operations business Item
-    is the same Item as the reserved stock. Replacement allocations for other
-    physical Items cannot legitimately be booked against this Item-level
-    business quantity; such business quantities stay unassigned in this view.
+    Join holds by exact physical split and its original authorized PO line.
+    Both must be members of the same group. Genuine replacement quantities
+    stay unassigned for the original product.
 
     Do not join raw Booking and Hold children together: doing so would multiply
     both. The caller joins these independently grouped sources onto Inventory.
@@ -484,7 +487,8 @@ def _inventory_summary_position_commitments(item_id: int, user):
     item_id = int(item_id)
     scope = operations_line_scope_predicate(user)
     from .booked_positions import booked_by_source
-    booked = booked_by_source(user,item_id=item_id,name='summary_position_booked')
+    scope_ids = products.members([item_id])
+    booked = booked_by_source(user,item_ids=scope_ids,name='summary_position_booked')
 
     held_stmt = (
         select(
@@ -502,12 +506,14 @@ def _inventory_summary_position_commitments(item_id: int, user):
             active_offer_stock_predicate(),
             DeliveryRequestOfferLine.disposition == OFFER_LINE_STOCK_PROPOSED,
             OperationsOrderLine.is_active.is_(True),
-            OperationsOrderLine.item_id == InventoryReceipt.item_id,
+            OperationsOrderLine.item_id.in_(scope_ids),
             InventoryReceiptLocation.receipt_id == InventoryReceipt.id,
             InventoryReceiptLocation.location_id == DeliveryRequestOfferAllocationLine.location_id,
-            InventoryReceipt.item_id == item_id,
+            InventoryReceipt.item_id.in_(scope_ids),
         )
     )
+    if getattr(user, 'warehouse_ids', None) is not None:
+        held_stmt = held_stmt.join(Location, Location.id == InventoryReceiptLocation.location_id).where(products.warehouse_scope(user))
     if scope is not None:
         held_stmt = held_stmt.where(scope)
     held = held_stmt.group_by(DeliveryRequestOfferAllocationLine.inventory_allocation_id).subquery("summary_position_held")
@@ -535,23 +541,15 @@ def inventory_summary_item_commitments_statement(item_id: int, user):
     location/batch joins and no fabricated batch-level commitment values.
     Run only when the caller has Operations Sales Orders view permission.
     """
+    scope_ids = products.members([item_id])
     booked = _inventory_summary_operations_qty_by_item_subquery(
-        user, kind="booked", name="inventory_summary_detail_booked_by_item",item_ids=[item_id]
-    )
+        user, kind="booked", name="inventory_summary_detail_booked_by_item", item_ids=scope_ids)
     held = _inventory_summary_operations_qty_by_item_subquery(
-        user, kind="hold", name="inventory_summary_detail_hold_by_item",item_ids=[item_id]
+        user, kind="hold", name="inventory_summary_detail_hold_by_item", item_ids=scope_ids)
+    return select(
+        select(func.coalesce(func.sum(booked.c.booked_qty), 0)).scalar_subquery().label("booked_qty"),
+        select(func.coalesce(func.sum(held.c.on_hold_qty), 0)).scalar_subquery().label("on_hold_qty"),
     )
-    return (
-        select(
-            func.coalesce(booked.c.booked_qty, 0).label("booked_qty"),
-            func.coalesce(held.c.on_hold_qty, 0).label("on_hold_qty"),
-        )
-        .select_from(Item)
-        .outerjoin(booked, booked.c.item_id == Item.id)
-        .outerjoin(held, held.c.item_id == Item.id)
-        .where(Item.id == int(item_id))
-    )
-
 
 
 def inventory_summary_statement(
@@ -580,79 +578,93 @@ def inventory_summary_statement(
     active source reservations within the same Warehouse/Batch/Location filters.
     Sales PO On Hold remains a separate authorized business commitment.
     """
-    balances = operational_location_balance_subquery("inventory_summary_balance",item_ids=item_ids)
+    from apex_runtime.sql_cte import materialized_cte
+    if (search or "").strip() and item_ids is None and receipt_scope is None:
+        # The expression index can expand only matching products. Retain
+        # receipt-level hits separately so a reference/flavour search does
+        # not silently display other receipts under the same product.
+        hits = materialized_cte(select(InventoryReceipt.id,InventoryReceipt.item_id)
+            .join(Item,Item.id==InventoryReceipt.item_id)
+            .outerjoin(Supplier,Supplier.id==Item.supplier_id)
+            .where(_summary_search(f"%{search.strip()}%"),products.item_scope()).cte())
+        item_ids = select(hits.c.item_id).distinct()
+        receipt_scope = select(hits.c.id)
+        search = ""
+    links = products.mapping(item_ids)
+    scope_ids = select(links.c.item_id) if item_ids is not None else None
+    balances = operational_location_balance_subquery("inventory_summary_balance", item_ids=scope_ids)
     conditions = _inventory_summary_conditions(
         balances, search=search, warehouse_id=warehouse_id, supplier_id=supplier_id,
         item_type_id=item_type_id, batch=batch, sfda_status=sfda_status, flag_status=flag_status,
         location=location, expiry_operator=expiry_operator, expiry_from=expiry_from, expiry_to=expiry_to,
     )
     from .booked_positions import booked_by_source
-    physical_booked = booked_by_source(booked_user,name='summary_physical_bookings',item_ids=item_ids)
     if receipt_scope is not None:
         conditions.append(InventoryReceipt.id.in_(receipt_scope))
-    stock = (
+    if booked_user is not None:
+        conditions.append(products.warehouse_scope(booked_user))
+    if include_booked:
+        if booked_user is None:
+            raise ValueError("booked_user is required when including Operations Booked Quantity")
+        physical_booked = booked_by_source(booked_user, name='summary_physical_bookings', item_ids=scope_ids)
+    # The product key never replaces a receipt's original item. Physical totals
+    # are computed over unique stock positions. PO commitments are independent.
+    physical = (
         select(
-            Item.id.label("item_id"),
-            *([func.max(Item.stock_uom).label("stock_unit"),
-               func.max(Item.pack_size).label("pack"),
+            links.c.pool_id.label("item_id"),
+            func.min(products.sql_unit(Item.stock_uom)).label("stock_unit"),
+            *([products.labels(Item.pack_size).label("pack"),
                func.count(func.distinct(InventoryReceipt.id)).label("receipt_count")] if mobile else []),
-            Item.item_code.label("item_code"),
-            Item.nupco_code.label("nupco_code"),
-            Item.item_name.label("item_name"),
-            Supplier.name.label("supplier_name"),
-            ItemType.name.label("item_type_name"),
+            products.labels(Supplier.name).label("supplier_name"),
+            products.labels(ItemType.name).label("item_type_name"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("total_qty"),
-            func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(products.eligible_quantity(balances)), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             (func.coalesce(func.sum(physical_booked.c.booked_qty),0) if include_booked else literal(0)).label("physical_booked"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
-        .join(Supplier, Supplier.id == Item.supplier_id)
+        .join(links, links.c.item_id == Item.id)
+        .outerjoin(Supplier, Supplier.id == Item.supplier_id)
         .join(ItemType, ItemType.id == Item.item_type_id)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
         .join(Location, Location.id == balances.c.location_id)
-        .outerjoin(physical_booked,physical_booked.c.allocation_id==balances.c.allocation_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
-        .where(*conditions,Item.id.in_(item_ids) if item_ids is not None else True)
-        .group_by(Item.id, Item.item_code, Item.nupco_code, Item.item_name, Supplier.name, ItemType.name)
-        .subquery("inventory_summary_stock_by_item")
+        .where(*conditions)
+        .group_by(links.c.pool_id)
     )
-    # Deliberately do not show another user's Operations business data to users
-    # without that module permission; the caller passes include_booked=False.
     if include_booked:
-        if booked_user is None:
-            raise ValueError("booked_user is required when including Operations Booked Quantity")
-        held = _inventory_summary_operations_qty_by_item_subquery(
-            booked_user, kind="hold", name="inventory_summary_hold_by_item",item_ids=item_ids
-        )
-        booked_qty = stock.c.physical_booked
+        physical = physical.outerjoin(physical_booked,physical_booked.c.allocation_id==balances.c.allocation_id)
+    # Restrict label aggregation to products with qualifying stock. The
+    # materialized stock set serves both the metadata join and final result.
+    stock = materialized_cte(physical.cte())
+    codes = products.product_labels(links,select(stock.c.item_id))
+    booked_qty = stock.c.physical_booked
+    on_hold_qty = literal(0)
+    if include_booked:
+        holds = _inventory_summary_operations_qty_by_item_subquery(
+            booked_user, kind="hold", name="inventory_summary_hold_by_item",item_ids=scope_ids)
+        held = products.grouped(holds, links, 'on_hold_qty')
         on_hold_qty = func.coalesce(held.c.on_hold_qty, 0)
-        stmt = (
-            select(*stock.c, booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty"))
-            .select_from(stock)
-            .outerjoin(held, held.c.item_id == stock.c.item_id)
-        )
-    else:
-        booked_qty = literal(0)
-        on_hold_qty = literal(0)
-        stmt = select(
-            *stock.c, booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty")
-        ).select_from(stock)
+    stmt = (select(*stock.c, codes.c.item_name, codes.c.item_code, codes.c.nupco_code, codes.c.shared_code,
+                   booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty"))
+        .select_from(stock).join(codes,codes.c.pool_id==stock.c.item_id))
+    if include_booked:
+        stmt = stmt.outerjoin(held, held.c.item_id == stock.c.item_id)
 
     if qty_value is not None:
         value = stock.c.available_qty if qty_metric == 'available' else stock.c.total_qty
         stmt = stmt.where({'lt': value < qty_value, 'gt':value > qty_value, 'eq':value == qty_value}[qty_compare])
     sort_map = {
-        "ITEM_CODE": stock.c.item_code,
-        "ITEM_NAME": stock.c.item_name,
+        "ITEM_CODE": codes.c.item_code,
+        "ITEM_NAME": codes.c.item_name,
         "TOTAL_QTY": stock.c.total_qty,
         "AVAILABLE_QTY": stock.c.available_qty,
         "BOOKED_QTY": booked_qty,
         "ON_HOLD_QTY": on_hold_qty,
     }
     key = str(sort or "ITEM_NAME").upper()
-    order_expr = sort_map.get(key, stock.c.item_name)
+    order_expr = sort_map.get(key, codes.c.item_name)
     order_fn = order_expr.desc if str(direction or "ASC").upper() == "DESC" else order_expr.asc
     return stmt.order_by(order_fn(), stock.c.item_id.asc())
 
@@ -665,17 +677,16 @@ def summary_receipts_for_export(parents, filters):
     conditions = _inventory_summary_conditions(balances, **scope)
     if filters.get('qty_value') is not None:
         accepted = parents.order_by(None).subquery()
-        conditions.append(Item.id.in_(select(accepted.c.item_id)))
-    configured = ItemFlavour.__table__.alias('configured')
-    conditions.append(exists(select(1).select_from(configured).where(configured.c.item_id==Item.id)))
+        conditions.append(Item.id.in_(products.members(select(accepted.c.item_id))))
     return (select(Item.item_code, func.coalesce(ItemFlavour.code,Item.item_code),
             Item.item_name+func.coalesce(' — '+ItemFlavour.name,''),
-            func.coalesce(ItemFlavour.name,'Unassigned Flavour'), InventoryReceipt.inventory_ref,
+            func.coalesce(ItemFlavour.name,'—'), InventoryReceipt.inventory_ref,
             InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,
-            func.sum(balances.c.remaining_qty),func.sum(balances.c.available_qty))
+            func.sum(balances.c.remaining_qty),func.sum(products.eligible_quantity(balances)),
+            Item.nupco_shared_code, Item.nupco_code, Item.stock_uom, cast(InventoryReceipt.id,String))
         .select_from(InventoryReceipt).join(Item,Item.id==InventoryReceipt.item_id)
         .outerjoin(ItemFlavour,ItemFlavour.id==InventoryReceipt.flavour_id)
-        .join(Supplier,Supplier.id==Item.supplier_id).join(ItemType,ItemType.id==Item.item_type_id)
+        .outerjoin(Supplier,Supplier.id==Item.supplier_id).join(ItemType,ItemType.id==Item.item_type_id)
         .join(balances,balances.c.receipt_id==InventoryReceipt.id)
         .join(Location,Location.id==balances.c.location_id)
         .outerjoin(Warehouse,Warehouse.id==Location.warehouse_id)
@@ -697,16 +708,19 @@ def inventory_summary_detail_statement(
     **filters,
 ):
     """Current Batch/Location detail for one Item; loaded only on Expand."""
+    scope_ids = products.members([item_id])
     selected_receipts = None
     if batch_identity is not None:
         batch, manufactured, expiry = batch_identity
-        selected_receipts = select(InventoryReceipt.id).where(InventoryReceipt.item_id == item_id,
+        selected_receipts = select(InventoryReceipt.id).where(InventoryReceipt.item_id.in_(scope_ids),
             (InventoryReceipt.batch == batch),
             (InventoryReceipt.mfg_date == manufactured),
             (InventoryReceipt.exp_date == expiry))
-    balances = operational_location_balance_subquery("inventory_summary_detail_balance", item_ids=[item_id], receipt_ids=selected_receipts)
+    balances = operational_location_balance_subquery("inventory_summary_detail_balance", item_ids=scope_ids, receipt_ids=selected_receipts)
     conditions = _inventory_summary_conditions(balances, search=search, **filters)
-    conditions.append(Item.id == int(item_id))
+    conditions.append(Item.id.in_(scope_ids))
+    if booked_user is not None:
+        conditions.append(products.warehouse_scope(booked_user))
     if receipt_key is not None:
         conditions.append(InventoryReceipt.id == receipt_key)
     if flavour_group is not None:
@@ -743,14 +757,14 @@ def inventory_summary_detail_statement(
             Location.aisle_name.label("aisle_name"),
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("qty"),
-            func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(products.eligible_quantity(balances)), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             booked_qty.label("booked_qty"),
             on_hold_qty.label("on_hold_qty"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
-        .join(Supplier, Supplier.id == Item.supplier_id)
+        .outerjoin(Supplier, Supplier.id == Item.supplier_id)
         .join(ItemType, ItemType.id == Item.item_type_id)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
         .join(Location, Location.id == balances.c.location_id)
@@ -769,8 +783,12 @@ def inventory_summary_detail_statement(
         )
     )
 
+    # Distinct receipts may share a printed batch and dates. Add code and
+    # receipt identity to the displayed row without merging those positions.
     if exact_positions:
-        stmt = stmt.group_by(InventoryReceipt.id, balances.c.allocation_id)
+        stmt = stmt.add_columns(InventoryReceipt.item_id.label('source_item_id'),
+            Item.item_code.label('source_code'),Item.stock_uom,Item.nupco_code,Item.nupco_shared_code)
+        stmt = stmt.group_by(InventoryReceipt.id, balances.c.allocation_id, Item.id)
     if include_booked:
         # Each subquery is one row per exact BIGINT InventoryReceiptLocation ID.
         # This preserves row totals even when a Batch has multiple receipts.
@@ -782,18 +800,19 @@ def inventory_summary_detail_statement(
         fields = [func.min(InventoryReceipt.display_reference).label('reference'),
                   func.min(balances.c.allocation_id).label('position_id'),
                   func.min(InventoryReceipt.id).label('receipt_id'),
+                  InventoryReceipt.item_id.label('source_item_id'),
+                  Item.item_code.label('source_code'),Item.stock_uom,Item.nupco_code,Item.nupco_shared_code,
                   InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
                   func.count(func.distinct(Location.id)).label('location_count'),
                   func.coalesce(func.sum(balances.c.remaining_qty),0).label('qty'),
-                  func.coalesce(func.sum(balances.c.available_qty),0).label('available_qty'),
+                  func.coalesce(func.sum(products.eligible_quantity(balances)),0).label('available_qty'),
                   func.coalesce(func.sum(balances.c.held_stock_qty),0).label('held_stock'),
                   booked_qty.label('booked_qty'), on_hold_qty.label('on_hold_qty')]
         stmt = (stmt.with_only_columns(*fields, maintain_column_froms=True).group_by(None)
                 .group_by(InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date)
                 .order_by(None).order_by(InventoryReceipt.exp_date.asc().nullslast(),
                     InventoryReceipt.batch, InventoryReceipt.mfg_date.asc().nullslast(), func.min(InventoryReceipt.id)))
-        if flavour_group is not None:
-            stmt = stmt.group_by(InventoryReceipt.id)
+        stmt = stmt.group_by(InventoryReceipt.id, Item.id)
     return stmt
 
 

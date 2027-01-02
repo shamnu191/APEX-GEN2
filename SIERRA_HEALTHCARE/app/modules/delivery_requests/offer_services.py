@@ -529,6 +529,8 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int, _ce
     if set(items) != item_ids:
         raise DeliveryRequestOfferError("One or more proposed actual Items are inactive or outside the authorized Celiac Tender Item scope." if request_row.is_celiac else "One or more proposed actual Items are inactive or outside the authorized Item scope.")
 
+    from .offer_sources import eligible_items, position_statement
+    members = eligible_items(request_row, item_ids, lock=True)
     requested_sources = sorted({
         source_id
         for row in stock_rows
@@ -554,22 +556,18 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int, _ce
     sources = {
         int(row.id): row
         for row in db.session.execute(
-            select(InventoryReceiptLocation)
-            .where(InventoryReceiptLocation.id.in_(requested_sources))
-            .options(
-                joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
-            )
+            position_statement(request_row, warehouse_actor, requested_sources)
         ).scalars().unique()
     } if requested_sources else {}
+    if set(sources) != set(requested_sources):
+        raise DeliveryRequestOfferError("A selected stock source is unavailable or outside your authorized scope.")
     try:
         validate_source_identity_hints(raw_payload, sources)
     except ValueError as exc:
         error = DeliveryRequestOfferError(str(exc), status_code=getattr(exc, "status_code", 400))
         error.line_errors = getattr(exc, "line_errors", [])
         raise error from exc
-    balances = inventory_location_balance_subquery("dr_offer_current_balances")
+    balances = inventory_location_balance_subquery("dr_offer_current_balances", allocation_ids=requested_sources)
     available = {
         int(row.allocation_id): int(row.available_qty or 0)
         for row in db.session.execute(
@@ -686,7 +684,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int, _ce
             for source_id, qty in child["allocations"]:
                 source = sources[source_id]
                 receipt = source.receipt
-                if int(receipt.item_id) != item_id:
+                if int(receipt.item_id) not in members[item_id]:
                     raise DeliveryRequestOfferError(
                         f"{line_label}: every selected Batch must belong to its selected Actual Item."
                     )
@@ -1316,6 +1314,11 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         except ValueError as exc:
             raise DeliveryRequestOfferError(str(exc)) from exc
 
+    from .offer_sources import eligible_items, position_statement
+    from ...core.models import User
+    actor = db.session.get(User, int(actor_id))
+    members = eligible_items(request_row, {int(group["item_id"]) for line in stock_offer_lines
+                                           for group in line.fulfillment_groups}, lock=True)
     source_ids = sorted({
         int(allocation.inventory_allocation_id)
         for offer_line in stock_offer_lines
@@ -1340,17 +1343,11 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
     source_rows = {
         int(row.id): row
         for row in db.session.execute(
-            select(InventoryReceiptLocation)
-            .where(InventoryReceiptLocation.id.in_(source_ids))
-            .options(
-                joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
-            )
+            position_statement(request_row, actor, source_ids)
         ).scalars().unique()
     } if source_ids else {}
 
-    held_balance = inventory_location_balance_subquery("dr_accept_locked_balances")
+    held_balance = inventory_location_balance_subquery("dr_accept_locked_balances", allocation_ids=source_ids)
     for balance in db.session.execute(select(held_balance).where(held_balance.c.allocation_id.in_(source_ids))):
         if int(balance.raw_remaining_qty) < int(balance.allocated_qty) + int(balance.warehouse_held_qty) + int(balance.unavailable_shelf_qty):
             raise DeliveryRequestOfferError("An exact stock source is overcommitted. Request a Warehouse revision; no booking was created.")
@@ -1438,7 +1435,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
                     raise DeliveryRequestOfferError("Warehouse allocation lineage changed. Refresh and try again.")
                 if int(source.location_id) != int(allocation.location_id):
                     raise DeliveryRequestOfferError("Warehouse Location lineage changed. Refresh and try again.")
-                if int(source.receipt.item_id) != item_id:
+                if int(source.receipt.item_id) not in members[item_id]:
                     raise DeliveryRequestOfferError("Warehouse-held Batch no longer belongs to its physical fulfillment Item.")
                 if source.receipt.stock_removal is not None or not source.receipt.item.is_active or not source.location.is_active:
                     raise DeliveryRequestOfferError("Warehouse-held stock is no longer active Inventory.")

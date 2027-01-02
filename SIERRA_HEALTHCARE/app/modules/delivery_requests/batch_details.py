@@ -19,6 +19,8 @@ def selected_batch_details(allocations):
             raise ValueError('Selected stock has no canonical Inventory receipt.')
         receipt_id = int(getattr(receipt, 'id'))
         location_id = int(getattr(location, 'id')) if location is not None else int(getattr(allocation, 'location_id', 0) or 0)
+        if receipt_id != int(allocation.inventory_receipt_id) or location_id != int(allocation.location_id):
+            raise ValueError('Selected batch or location lineage changed.')
         source_id = int(getattr(allocation, 'inventory_allocation_id', 0) or 0)
         quantity = int(getattr(allocation, 'allocated_qty', 0) or 0)
         if quantity <= 0 or not source_id or not location_id or (source_id in seen):
@@ -28,7 +30,7 @@ def selected_batch_details(allocations):
         records.append({
             'inventory_receipt_id': receipt_id,
             'flavour': receipt.flavour.name if getattr(receipt, 'flavour', None) else '',
-            'item_code': receipt.flavour.code if getattr(receipt, 'flavour', None) else '',
+            'item_code': receipt.flavour.code if getattr(receipt, 'flavour', None) else receipt.item.item_code,
             'inventory_allocation_id': source_id,
             'item_id': int(receipt.item_id),
             'location_id': location_id,
@@ -53,8 +55,6 @@ def attach_selected_batches(groups):
                 item['batch_details'] = []
                 continue
             details = selected_batch_details(item.get('allocations', ()))
-            if details and any(int(row['item_id']) != int(item['item_id']) for row in details):
-                raise ValueError('A selected batch does not belong to its proposed Item.')
             if sum(row['selected_qty'] for row in details) != int(item['quantity']):
                 raise ValueError('The recorded batch quantities do not reconcile with the physical proposal.')
             item['batch_details'] = details

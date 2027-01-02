@@ -281,11 +281,10 @@ def preview_response_policy(request_row, payload, actor):
         item_cost_visibility_predicate(request_row.requested_by)))} if item_ids else {}
     if set(item_rows) != item_ids:
         raise ValueError('A proposed item is inactive or outside the authorized item scope.')
+    from .offer_sources import eligible_items, position_statement
+    members = eligible_items(request_row, item_ids)
     source_rows = {int(source.id): source for source in db.session.scalars(
-        select(InventoryReceiptLocation).where(InventoryReceiptLocation.id.in_(sources)).options(
-            joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
-            joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
-            joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))).unique()} if sources else {}
+        position_statement(request_row, actor, sources)).unique()} if sources else {}
     if set(source_rows) != sources:
         raise line_validation_error('A selected stock source does not belong to this workspace.', source_request_lines(sources - set(source_rows), normalized))
     validate_source_identity_hints(raw_payload, source_rows)
@@ -293,11 +292,11 @@ def preview_response_policy(request_row, payload, actor):
     for child in physical:
         for source_id, amount in child['allocations']:
             source = source_rows[int(source_id)]
-            if int(source.receipt.item_id) != int(child['item_id']):
+            if int(source.receipt.item_id) not in members[int(child['item_id'])]:
                 raise line_validation_error('A selected batch does not belong to the proposed item.', source_request_lines([source_id], normalized, owners))
             selected[int(source_id)] += int(amount)
     if selected:
-        balances = inventory_location_balance_subquery('dr_response_policy_eligible')
+        balances = inventory_location_balance_subquery('dr_response_policy_eligible', allocation_ids=sorted(selected))
         available = {int(row.allocation_id): int(row.available_qty or 0) for row in db.session.execute(
             select(balances.c.allocation_id, balances.c.available_qty).where(balances.c.allocation_id.in_(sources)))}
         for source_id, amount in selected.items():

@@ -1,3 +1,9 @@
+# APEX GEN2 0401 · Stock across commercial codes and submodule loading
+
+See the [0401 operating guide and verification results](docs/RELEASE_0401.md) and [browser measurements](docs/NAVIGATION_0401.md). Continue using the paired DigitalOcean PRE_DEPLOY job and the current App Spec. The job prepares a concurrent Healthcare lookup index. Both Alembic histories, databases and existing data stay in place.
+
+## Earlier releases
+
 # APEX GEN2 0400 · Pallet capacity, ASN workbooks, register navigation and delivery photos
 
 See the [0400 operating guide and measured results](docs/RELEASE_0400.md). Use the existing DigitalOcean PRE_DEPLOY job before switching traffic. The only new schema change is an optional Healthcare item field. Leave both existing databases and the Sierra Life revision history in place.

@@ -127,6 +127,10 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
                 data[field] = str(data[field])
         unit = line.item.stock_uom if line.item else None
         data["stock_unit"] = stock_label(unit) if unit else ""
+        if line.item_id and not _sales_order_view() and module_permissions(current_user,"inventory").view:
+            from ..items.stock_match import conflicts
+            data["eligible_stock_qty"] = str(int(line.stock_availability_qty or 0))
+            data["other_stock_units"] = line.item_id in conflicts([line.item_id])
         if not scope_for_user(current_user).restricted:
             data["currency"] = line.order.currency
     if include_opening:
@@ -1091,9 +1095,14 @@ def export_excel():
                    else (Order.created_at.desc().nullslast(), Order.id.desc()))
         statement = statement.order_by(None).order_by(*parents, *po_line_ordering())
 
+    # The CSV writer releases the request session before consuming its
+    # iterator. Capture the authorized predicates while the user is attached.
+    from ..inventory.product_scope import item_scope, warehouse_scope
+    stock_scope = (warehouse_scope(current_user), item_scope(current_user))
+
     def rows():
         with db.session.execute(statement.execution_options(yield_per=500)) as result:
-            yield from iter_sales_po_rows(result.scalars(), financial_visible=money, chunk_size=500)
+            yield from iter_sales_po_rows(result.scalars(), financial_visible=money, chunk_size=500, access_criteria=stock_scope)
 
     add_audit_event(
         module="operations", action="operations_exported",
@@ -1677,11 +1686,13 @@ def booking_draft_replacement_items(operations_entry_id: int):
     if not q:
         return jsonify({"ok": True, "results": []})
     pattern = f"%{q}%"
+    from ..items.stock_match import pairs
+    compatible = pairs([line.item_id]).subquery()
     rows = db.session.execute(
         select(Item)
         .where(
             Item.is_active.is_(True),
-            Item.id != int(line.item_id),
+            Item.id.notin_(select(compatible.c.source_id)),
             item_cost_visibility_predicate(current_user),
             or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)),
         )
@@ -1704,20 +1715,20 @@ def booking_draft_stock_sources(operations_entry_id: int, item_id: int):
         return _error("Selected Item is no longer active.", 400)
     if not delivery_cost_allowed(current_user) and is_delivery_cost_item(item):
         return _error("Selected Item is not available to your account.", 403)
-    batches = list(db.session.execute(active_batches_for_item_statement(item.id, today=business_today())))
+    batches = list(db.session.execute(active_batches_for_item_statement(item.id, today=business_today(), match_product=item.id == line.item_id, actor=current_user)))
     inventory_ids = [int(row.inventory_id) for row in batches]
     if not inventory_ids:
         return jsonify({"ok": True, "results": []})
     location_rows = list(db.session.execute(
-        active_locations_for_inventory_ids_statement(inventory_ids, today=business_today())
+        active_locations_for_inventory_ids_statement(inventory_ids, today=business_today(), actor=current_user)
     ))
     batch_order = {inventory_id: index for index, inventory_id in enumerate(inventory_ids)}
     location_rows.sort(key=lambda row: (batch_order.get(int(row.inventory_id), 999999), row.warehouse_code or row.main_location or "", row.rack or "", row.level or "", int(row.location_id), int(row.allocation_id)))
     return jsonify({"ok": True, "results": [{
-        "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
-        "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
+        "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id), "inventory_ref": row.inventory_ref,
+        "item_id": str(row.item_id), "item_code": row.item_code, "uom": "PCS" if row.source_unit == "H87" else row.source_unit, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+        "location_id": str(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
         "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
     } for row in location_rows]})
 
@@ -2441,10 +2452,10 @@ def booking_stock_items(booking_id: int):
     q = request.args.get("q", "").strip().casefold()
     if q and not any(q in str(value or "").casefold() for value in (item.item_code, item.nupco_code, item.nupco_shared_code, item.item_name)):
         return jsonify({"ok": True, "results": [], "page": 1, "per_page": 10, "total": 0, "start": 0, "end": 0, "has_prev": False, "has_next": False})
-    batches = list(db.session.execute(active_batches_for_item_statement(item_id, today=business_today())))
+    batches = list(db.session.execute(active_batches_for_item_statement(item_id, today=business_today(), match_product=booking.fulfillment_mode=="NORMAL", actor=current_user)))
     total_available = sum(int(row.available_qty or 0) for row in batches)
     results = [] if total_available <= 0 else [{
-        "item_id": item_id, "item_code": item.item_code, "nupco_code": item.nupco_code or "", "nupco_shared_code": item.nupco_shared_code or "", "item_name": item.item_name,
+        "item_id": str(item_id), "item_code": item.item_code, "nupco_code": item.nupco_code or "", "nupco_shared_code": item.nupco_shared_code or "", "item_name": item.item_name,
         "item_type": item.item_type,
         "supplier_name": item.supplier.name if item.supplier else item.manufacturer,
         "supplier_email": item.supplier.email if item.supplier else (item.email or ""),
@@ -2460,16 +2471,16 @@ def booking_stock_batches(booking_id: int, item_id: int):
     booking, required_item_id = _delivery_booking_and_item(booking_id)
     if int(item_id) != required_item_id:
         return _error("Stock Item must match the Operations booking Item.", 400)
-    batches = list(db.session.execute(active_batches_for_item_statement(item_id, today=business_today())))
+    batches = list(db.session.execute(active_batches_for_item_statement(item_id, today=business_today(), match_product=booking.fulfillment_mode=="NORMAL", actor=current_user)))
     inventory_ids = [int(row.inventory_id) for row in batches]
-    rows = list(db.session.execute(active_locations_for_inventory_ids_statement(inventory_ids, today=business_today()))) if inventory_ids else []
+    rows = list(db.session.execute(active_locations_for_inventory_ids_statement(inventory_ids, today=business_today(), actor=current_user))) if inventory_ids else []
     return jsonify({"ok": True, "results": [{
-        "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
-        "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
+        "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id), "inventory_ref": row.inventory_ref,
+        "item_id": str(row.item_id), "item_code": row.item_code, "uom": "PCS" if row.source_unit == "H87" else row.source_unit, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+        "location_id": str(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
         "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty), "recommended": idx == 0,
-    } for idx, row in enumerate(rows) if int(row.item_id) == required_item_id and int(row.available_qty or 0) > 0]})
+    } for idx, row in enumerate(rows) if int(row.available_qty or 0) > 0]})
 
 
 @bp.get("/booked-qty/bookings/<int:booking_id>/stock/batches/<int:inventory_id>/locations")
@@ -2477,14 +2488,16 @@ def booking_stock_batches(booking_id: int, item_id: int):
 @booking_edit_required
 def booking_stock_locations(booking_id: int, inventory_id: int):
     booking, required_item_id = _delivery_booking_and_item(booking_id)
-    rows = list(db.session.execute(active_locations_for_inventory_statement(inventory_id, today=business_today())))
-    if any(int(row.item_id) != required_item_id for row in rows):
+    rows = list(db.session.execute(active_locations_for_inventory_ids_statement([inventory_id], today=business_today(), actor=current_user)))
+    from ..items.stock_match import expand
+    allowed = expand([required_item_id]) if booking.fulfillment_mode=="NORMAL" else {required_item_id}
+    if any(int(row.item_id) not in allowed for row in rows):
         return _error("Inventory source does not belong to the Booking Item.", 400)
     return jsonify({"ok": True, "results": [{
-        "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
-        "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
+        "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id), "inventory_ref": row.inventory_ref,
+        "item_id": str(row.item_id), "item_code": row.item_code, "uom": "PCS" if row.source_unit == "H87" else row.source_unit, "nupco_code": row.nupco_code, "item_name": row.item_name,
         "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-        "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+        "location_id": str(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
         "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
     } for row in rows]})
 
@@ -2505,16 +2518,18 @@ def booking_stock_batch_locations(booking_id: int):
             inventory_ids.append(value)
     if not inventory_ids:
         return _error("Select at least one valid Batch.", 400)
-    rows = list(db.session.execute(active_locations_for_inventory_ids_statement(inventory_ids, today=business_today())))
-    if any(int(row.item_id) != required_item_id for row in rows):
+    rows = list(db.session.execute(active_locations_for_inventory_ids_statement(inventory_ids, today=business_today(), actor=current_user)))
+    from ..items.stock_match import expand
+    allowed = expand([required_item_id]) if booking.fulfillment_mode=="NORMAL" else {required_item_id}
+    if any(int(row.item_id) not in allowed for row in rows):
         return _error("One or more selected Inventory sources do not belong to the Booking Item.", 400)
     groups = {str(value): [] for value in inventory_ids}
     for row in rows:
         groups.setdefault(str(int(row.inventory_id)), []).append({
-            "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
-            "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
+            "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id), "inventory_ref": row.inventory_ref,
+            "item_id": str(row.item_id), "item_code": row.item_code, "uom": "PCS" if row.source_unit == "H87" else row.source_unit, "nupco_code": row.nupco_code, "item_name": row.item_name,
             "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
-            "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
+            "location_id": str(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
             "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
         })
     return jsonify({"ok": True, "results": groups})

@@ -103,6 +103,8 @@ def _bookings(row, user, *, lock=False):
     if lock:
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
     result = list(db.session.scalars(stmt))
+    from .booking_services import require_source_access
+    require_source_access(user,ids)
     for entry in result:
         if not can_access_operations_line(user, entry.operations_entry):
             raise DeliveryActionError('Access to every requested PO line is required.', 403)
@@ -215,6 +217,15 @@ def _destination(row, bookings):
 
 def _stock_context(owners, *, transfer_date=None):
     from .delivery_progress import remaining_allocation, booking_physical_outstanding
+    from sqlalchemy.orm import joinedload
+    from ..inventory.models import InventoryReceipt
+    activity_ids={p.inventory_allocation_id for owner in owners
+                  for group in owner.active_batch_allocations for p in group.lines}
+    current={p.id:p for p in db.session.scalars(select(InventoryReceiptLocation)
+        .where(InventoryReceiptLocation.id.in_(activity_ids)).options(
+            joinedload(InventoryReceiptLocation.location),
+            joinedload(InventoryReceiptLocation.receipt).options(joinedload(InventoryReceipt.item),
+                joinedload(InventoryReceipt.flavour),joinedload(InventoryReceipt.stock_removal))))} if activity_ids else {}
     totals, display, references = defaultdict(int), {}, defaultdict(list)
     for owner in owners:
         allocations = list(owner.active_batch_allocations)
@@ -225,8 +236,8 @@ def _stock_context(owners, *, transfer_date=None):
             if int(group.allocated_qty or 0) <= 0 or not group.lines or sum(int(s.allocated_qty or 0) for s in group.lines) != int(group.allocated_qty):
                 raise DeliveryActionError(f'{owner.booking_ref}: the allocated Item quantities are incomplete.')
             for source in group.lines:
-                record = db.session.get(InventoryReceiptLocation, source.inventory_allocation_id)
-                if record is None or record.receipt_id != source.inventory_receipt_id or record.location_id != source.location_id or int(record.receipt.item_id) != int(group.item_id):
+                record = current.get(source.inventory_allocation_id)
+                if record is None or record.receipt_id != source.inventory_receipt_id or record.location_id != source.location_id or (owner.fulfillment_mode == 'REPLACEMENT' and record.receipt.item_id != group.item_id) or (owner.fulfillment_mode == 'NORMAL' and group.item_id != owner.item_id):
                     raise DeliveryActionError(f'{owner.booking_ref}: a Batch/Location mapping has changed.')
                 receipt = record.receipt
                 ensure_receipt_eligible(receipt, record.location, today=max(business_today(), transfer_date or business_today()), error_type=DeliveryActionError)
@@ -244,8 +255,8 @@ def _stock_context(owners, *, transfer_date=None):
                     'quantity':quantity, 'kind':'Group Replacement' if collective else 'Original' if int(group.item_id) == int(owner.item_id) else 'Replacement'})
                 display[int(record.id)] = {'allocation_id': str(record.id), 'inventory_id': str(receipt.id),
                     'inventory_ref': receipt.display_reference, 'item_id': str(receipt.item_id),
-                    'item_code': receipt.item.item_code, 'nupco_code': receipt.item.nupco_code,
-                    'item_name': receipt.item.item_name, 'batch': receipt.batch,
+                    'item_code': receipt.stock_code, 'uom':'PCS' if receipt.item.stock_uom=='H87' else receipt.item.stock_uom, 'nupco_code': receipt.item.nupco_code,
+                    'item_name': receipt.stock_name, 'batch': receipt.batch,
                     'mfg_date': format_business_date(receipt.mfg_date), 'exp_date': format_business_date(receipt.exp_date),
                     'location_id': str(record.location_id), 'main_location': record.location.main_location,
                     'warehouse_code': record.location.warehouse_code, 'rack': record.location.rack,
@@ -253,7 +264,7 @@ def _stock_context(owners, *, transfer_date=None):
         if total != booking_physical_outstanding(owner):
             raise DeliveryActionError(f'{owner.booking_ref}: allocated stock does not match the accepted delivery quantity.')
     from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
-    balances = inventory_location_balance_subquery('drq_delivery_preflight')
+    balances = inventory_location_balance_subquery('drq_delivery_preflight',allocation_ids=sorted(totals))
     available = {int(x.allocation_id): int(x.remaining_qty or 0) for x in db.session.execute(
         select(balances.c.allocation_id, balances.c.remaining_qty).where(balances.c.allocation_id.in_(totals)))}
     for identity, qty in totals.items():

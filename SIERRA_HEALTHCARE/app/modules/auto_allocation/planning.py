@@ -111,6 +111,8 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
     if unknown:
         raise rules.AllocationError("A manually adjusted PO line is unavailable. Remove it or Reset to Auto and recheck.")
 
+    from . import pools as stock_pools
+    lines = stock_pools.attach(lines,sources)
     by_item, positions, free = defaultdict(list), {}, {}
     for original in sources:
         row = dict(original)
@@ -123,7 +125,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         row["available_qty"] = str(int(raw))
         positions[sid] = row
         free[sid] = int(raw)
-        by_item[str(row["item_id"])].append(sid)
+        by_item[stock_pools.pool(row)].append(sid)
     for pool in by_item.values():
         pool.sort(key=lambda sid: fefo(positions[sid]))
 
@@ -136,7 +138,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         lid = str(row["id"])
         allowed = row.get("eligible_allocation_ids")
         allowed = {str(value) for value in allowed} if allowed is not None else None
-        scope = (str(row.get("item_id")), str(row.get("warehouse_id")) if row.get("warehouse_id") is not None else None,
+        scope = (stock_pools.pool(row), str(row.get("warehouse_id")) if row.get("warehouse_id") is not None else None,
                  tuple(sorted(allowed)) if allowed is not None else None)
         if scope not in pool_cache:
             pool_cache[scope] = (by_item.get(scope[0], []) if scope[1] is None and allowed is None else
@@ -190,7 +192,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
             if qty > 0:
                 assigned[lid][sid] = assigned[lid].get(sid, 0) + qty
                 free[sid] -= qty
-                free_by_item[str(positions[sid]["item_id"])] -= qty
+                free_by_item[stock_pools.pool(positions[sid])] -= qty
                 quantities[lid] += qty
                 used += qty
             if lid in simple_item and free[sid] == 0:
@@ -211,7 +213,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
                 assigned[lid][sid] -= qty
                 quantities[lid] -= qty
                 free[sid] += qty
-                item_id = str(positions[sid]["item_id"])
+                item_id = stock_pools.pool(positions[sid])
                 free_by_item[item_id] += qty
                 cursors[item_id] = min(cursors.get(item_id, 0), position_index[sid])
                 used += qty
@@ -274,12 +276,12 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
         # scan for the ordinary all-eligible-positions-per-item case.
         donor_stacks, future_totals = defaultdict(list), defaultdict(int)
         for index, row in enumerate(rows):
-            lid, item = row["id"], str(row.get("item_id"))
+            lid, item = row["id"], stock_pools.pool(row)
             if lid not in controls and lid not in errors:
                 donor_stacks[item].append(index)
                 future_totals[item] += quantities[lid]
         for index, row in enumerate(rows):
-            lid, item, remaining = row["id"], str(row.get("item_id")), max(0, int(row.get("remaining") or 0))
+            lid, item, remaining = row["id"], stock_pools.pool(row), max(0, int(row.get("remaining") or 0))
             if lid not in controls and lid not in errors:
                 future_totals[item] -= quantities[lid]
             if lid in errors or lid in controls or not quantities[lid] or rules.sufficient(quantities[lid], remaining, percent):
@@ -377,7 +379,7 @@ def plan(lines, sources, threshold=rules.DEFAULT_MIN_COVERAGE, distribution=None
     # or locations from different warehouses into a misleading generic total.
     counter_pools = defaultdict(list)
     for sid, source in positions.items():
-        counter_pools[(str(source["item_id"]), str(source.get("warehouse_id") or ""))].append(sid)
+        counter_pools[(stock_pools.pool(source), str(source.get("warehouse_id") or ""))].append(sid)
     summary = []
     for (item_id, warehouse_id), pool in counter_pools.items():
         total = sum(int(positions[sid]["available_qty"]) for sid in pool)

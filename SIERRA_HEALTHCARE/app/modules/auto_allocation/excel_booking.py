@@ -26,7 +26,8 @@ from .excel_book_io import (
 
 
 def _normal(value):
-    return " ".join(str(value or "").split()).casefold()
+    from apex_runtime.stock_keys import item_key
+    return item_key(value)
 
 
 def _matches_item(uploaded, line):

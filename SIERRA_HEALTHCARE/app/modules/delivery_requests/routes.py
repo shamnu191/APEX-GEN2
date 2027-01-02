@@ -1557,6 +1557,10 @@ def lookup_offer_stock(request_id: int):
     request_line = next((line for line in request_row.lines if int(line.id) == int(request_line_id)), None)
     if request_line is None:
         return jsonify({"ok": False, "error": "Delivery Request Line not found."}), 404
+    from ..items.stock_match import expand
+    originals = expand([request_line.item_id]) if not request_row.is_private else {request_line.item_id}
+    if int(item_id) in originals:
+        item_id = request_line.item_id
     if not request_row.effective_replacement_allowed and int(item_id) != int(request_line.item_id):
         return jsonify({"ok": False, "error": "Replacement is not allowed by the original Sales request."}), 403
     actual_item_statement = select(Item).where(Item.id == int(item_id),
@@ -1567,16 +1571,19 @@ def lookup_offer_stock(request_id: int):
     actual_item = db.session.scalar(actual_item_statement)
     if actual_item is None or not actual_item.is_active:
         return jsonify({"ok": False, "error": "Select an active Celiac Tender Item." if request_row.is_celiac else "Select an active Item."}), 400
-    batches = db.session.execute(
-        active_batches_for_item_statement(int(item_id), today=business_today(), exclude_offer_id=retained_offer_edit_id(request_row))
-    ).all()
-    inventory_ids = [str(row.inventory_id) for row in batches]
-    locations = db.session.execute(
-        active_locations_for_inventory_ids_statement(inventory_ids, today=business_today(), exclude_offer_id=retained_offer_edit_id(request_row))
-    ).all() if inventory_ids else []
+    from ..transfer_out.queries import _active_source_statement, product_source_scope
+    permitted = sorted(originals if int(item_id) == request_line.item_id else [int(item_id)])
+    stmt = product_source_scope(_active_source_statement(today=business_today(),
+        exclude_offer_id=retained_offer_edit_id(request_row), item_ids=permitted), current_user)
+    stmt = stmt.where(Item.id.in_(permitted), item_cost_visibility_predicate(request_row.requested_by))
+    if request_row.is_celiac:
+        stmt = stmt.where(celiac_tender_item_predicate())
+    locations = db.session.execute(stmt.add_columns(Item.stock_uom.label('source_unit')).order_by(
+        stmt.selected_columns.exp_date, stmt.selected_columns.inventory_id, stmt.selected_columns.allocation_id)).all()
     results = [{
         "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id),
         "inventory_ref": row.inventory_ref, "item_id": str(row.item_id), "item_code": row.item_code,
+        "eligible_item_ids": [str(item_id)], "uom": "PCS" if row.source_unit == "H87" else row.source_unit,
         "item_name": row.item_name, "batch": row.batch, "flavour":getattr(row, "flavour", None),
         "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
         "expiry": row.exp_date.isoformat() if row.exp_date else None,

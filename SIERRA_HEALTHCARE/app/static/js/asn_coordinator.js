@@ -445,7 +445,7 @@
   };
 
   // Allocation identity is the receipt position. Labels are display data only.
-  const labelledBatch=row=>(row.flavour ? [row.batch, row.flavour, row.item_code].join(" · ") : row.batch);
+  const labelledBatch=row=>[row.batch, row.flavour, row.item_code, row.uom].filter(Boolean).join(" · ");
   const splitLabel=a=>[labelledBatch(a),a.location||a.warehouse_code,fmt(amount(a.quantity))].join(' · ');
   function pack(l,d) {
     const item={line_id:l.id,action:d.action};

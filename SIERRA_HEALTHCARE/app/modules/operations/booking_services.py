@@ -221,6 +221,8 @@ def _booking_line_payload(line, tracking):
     remaining = tracking.bookable_qty
     payload = _line_context(line)
     payload.update({
+        "operations_id":str(line.id),
+        "item_id":str(line.item_id) if line.item_id else None,
         "quantity": legacy.quantity,
         "invoiced_qty": int(invoiced or 0),
         "on_hold": int(on_hold or 0),
@@ -476,6 +478,13 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
     replacement_ids = sorted({int(row["replacement_item_id"]) for row in parsed if row["replacement_item_id"]})
     replacement_items = {}
     if replacement_ids:
+        from ..items.stock_match import resolve
+        originals = resolve({by_id[row['operations_entry_id']].item_id for row in parsed
+                             if row['fulfillment_mode']=='REPLACEMENT'}, lock=True)
+        if any(row['fulfillment_mode']=='REPLACEMENT' and
+               int(row['replacement_item_id']) in originals[by_id[row['operations_entry_id']].item_id]
+               for row in parsed):
+            raise BookingValidationError('Matching product codes are available under Normal delivery. Choose a different replacement or select Normal.')
         replacement_items = {
             int(item.id): item
             for item in db.session.execute(
@@ -771,6 +780,29 @@ _EXCEL_RESERVATION = object()
 _COORDINATOR_RESERVATION = object()
 
 
+def require_source_access(user, booking_ids, *, active_only=True):
+    """Check physical item and warehouse rights without exposing restricted positions."""
+    from ...core.delivery_cost_access import item_cost_visibility_predicate, delivery_cost_allowed
+    from ..locations.models import Location
+    from sqlalchemy import or_
+    warehouse_ids = getattr(user, 'warehouse_ids', None)
+    if warehouse_ids is None and delivery_cost_allowed(user):
+        return
+    hidden = [~item_cost_visibility_predicate(user)]
+    if warehouse_ids is not None:
+        hidden.extend((Location.warehouse_id.is_(None), Location.warehouse_id.notin_(tuple(warehouse_ids))))
+    stmt = select(OperationsBatchAllocationLine.id).join(
+        OperationsBatchAllocation,OperationsBatchAllocation.id==OperationsBatchAllocationLine.allocation_id
+    ).join(InventoryReceipt,InventoryReceipt.id==OperationsBatchAllocationLine.inventory_receipt_id
+    ).join(Item,Item.id==InventoryReceipt.item_id
+    ).join(Location,Location.id==OperationsBatchAllocationLine.location_id).where(
+        OperationsBatchAllocation.operations_booking_id.in_(booking_ids),or_(*hidden))
+    if active_only:
+        stmt=stmt.where(OperationsBatchAllocation.status=='ACTIVE')
+    if db.session.scalar(stmt.limit(1)) is not None:
+        raise PermissionError('Access to every booked item and stock location is required.')
+
+
 def allocate_booking_stock(
     *,
     booking_id: int,
@@ -882,8 +914,9 @@ def allocate_booking_stock(
                 raise BookingValidationError("Select a valid Replacement Delivery Item.") from None
             if replacement_id <= 0:
                 raise BookingValidationError("Select a valid Replacement Delivery Item.")
-            if replacement_id == int(booking.item_id):
-                raise BookingValidationError("Replacement Delivery Item must be different from the ordered Item.")
+            from ..items.stock_match import expand
+            if replacement_id == int(booking.item_id) or replacement_id in expand([booking.item_id],lock=True):
+                raise BookingValidationError("Matching stock belongs to Normal delivery. Select a different replacement product.")
             replacement_item = db.session.execute(
                 select(Item).where(Item.id == replacement_id).with_for_update()
             ).scalar_one_or_none()
@@ -934,6 +967,17 @@ def allocate_booking_stock(
         raise BookingValidationError(f"Allocation total must equal Actual Delivery Quantity exactly ({physical_qty:,}).")
 
     source_ids = sorted(source_id for source_id, _qty in parsed)
+    from ..items.stock_match import expand
+    from ..inventory.internal_movements import lock_inventory_receipts
+    from ..transfer_out.queries import product_source_scope
+    from ..locations.models import Location
+    from ..warehouses.models import Warehouse
+    # The business allocation remains on the PO item. Lock every physical
+    # receipt root before rereading balances, across all compatible codes.
+    allowed = expand([actual_item_id], lock=True) if booking.fulfillment_mode != 'REPLACEMENT' else {actual_item_id}
+    receipt_ids = sorted(set(db.session.scalars(select(InventoryReceiptLocation.receipt_id)
+        .where(InventoryReceiptLocation.id.in_(source_ids)))))
+    lock_inventory_receipts(receipt_ids)
     locked_ids = list(db.session.execute(
         select(InventoryReceiptLocation.id)
         .where(InventoryReceiptLocation.id.in_(source_ids))
@@ -943,19 +987,25 @@ def allocate_booking_stock(
     if set(locked_ids) != set(source_ids):
         raise BookingValidationError("One or more selected Inventory sources no longer exist.")
 
-    sources = {
-        int(row.id): row
-        for row in db.session.execute(
-            select(InventoryReceiptLocation)
-            .where(InventoryReceiptLocation.id.in_(source_ids))
-            .options(
-                joinedload(InventoryReceiptLocation.location),
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
-            )
-        ).scalars().unique()
-    }
-    balances = inventory_location_balance_subquery("operations_allocate_current_balances")
+    actor = db.session.get(User, actor_id)
+    eligible = product_source_scope(
+        select(InventoryReceiptLocation)
+        .join(InventoryReceipt, InventoryReceipt.id == InventoryReceiptLocation.receipt_id)
+        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Location, Location.id == InventoryReceiptLocation.location_id)
+        .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
+        .where(InventoryReceiptLocation.id.in_(source_ids), InventoryReceipt.id.in_(receipt_ids),
+               InventoryReceipt.item_id.in_(allowed), Location.is_active.is_(True),
+               (Warehouse.id.is_(None) | Warehouse.is_active.is_(True))), actor)
+    eligible = eligible.options(
+        joinedload(InventoryReceiptLocation.location),
+        joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
+        joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal)
+    ).execution_options(populate_existing=True)
+    sources = {row.id:row for row in db.session.scalars(eligible).unique()}
+    if set(sources) != set(source_ids):
+        raise BookingValidationError("A selected batch no longer belongs to the authorized product, unit or warehouse.")
+    balances = inventory_location_balance_subquery("operations_allocate_current_balances", allocation_ids=source_ids)
     available = {
         int(row.allocation_id): int(row.available_qty or 0)
         for row in db.session.execute(
@@ -968,7 +1018,7 @@ def allocate_booking_stock(
         source = sources[source_id]
         receipt = source.receipt
         qty = requested[source_id]
-        if int(receipt.item_id) != actual_item_id:
+        if int(receipt.item_id) not in allowed:
             label = "Replacement Delivery Item" if booking.fulfillment_mode == "REPLACEMENT" else "Booking Item"
             raise BookingValidationError(f"Every allocated Batch must belong to the exact {label}.")
         if receipt.stock_removal is not None:
@@ -990,7 +1040,7 @@ def allocate_booking_stock(
             "batch": receipt.batch,
             "location": location_display_name(source.location),
             "qty": qty,
-            "available_before": current_available,
+            "source_item_id": str(receipt.item_id), "available_before": current_available,
             "available_after": current_available - qty,
         })
 
@@ -1071,7 +1121,17 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
             raise BookingValidationError("The selected booking allocation has changed.")
     if item_ids is not None:
         selected = {int(value) for value in item_ids}
-        allocations = [row for row in allocations if int(row.item_id) in selected]
+        # Removal acts on physical receipts only. A mixed group must be
+        # revised first, because releasing it would affect unrelated items.
+        membership = {}
+        for parent, source in db.session.execute(select(OperationsBatchAllocationLine.allocation_id,
+                InventoryReceipt.item_id).join(InventoryReceipt,
+                InventoryReceipt.id==OperationsBatchAllocationLine.inventory_receipt_id)
+                .where(OperationsBatchAllocationLine.allocation_id.in_([row.id for row in allocations]))):
+            membership.setdefault(parent,set()).add(source)
+        if any(ids & selected and ids-selected for ids in membership.values()):
+            raise BookingValidationError('Revise the mixed booking allocation before removing only part of its stock.')
+        allocations = [row for row in allocations if membership.get(row.id,set()) & selected]
     if not allocations:
         return None
     now = utcnow()
@@ -1233,6 +1293,8 @@ def _deliver_single_booking_with_transfer_out(
         seen_sources: set[int] = set()
         physical_total = 0
         for allocation in active_allocations:
+            if booking.fulfillment_mode == 'NORMAL' and allocation.item_id != booking.item_id:
+                raise BookingValidationError("The allocation no longer belongs to this booked PO item.")
             allocation_lines = list(allocation.lines)
             group_qty = int(allocation.allocated_qty or 0)
             if group_qty <= 0 or not allocation_lines:
@@ -1250,7 +1312,7 @@ def _deliver_single_booking_with_transfer_out(
                     raise BookingValidationError("Allocated Inventory source no longer exists.")
                 if int(source.receipt_id) != int(row.inventory_receipt_id) or int(source.location_id) != int(row.location_id):
                     raise BookingValidationError("Allocated Inventory lineage changed. No delivery was posted.")
-                if int(source.receipt.item_id) != int(allocation.item_id):
+                if booking.fulfillment_mode == "REPLACEMENT" and int(source.receipt.item_id) != int(allocation.item_id):
                     raise BookingValidationError("Allocated Batch no longer belongs to its physical fulfillment Item.")
                 if source.receipt.stock_removal is not None or not source.receipt.item.is_active or not source.location.is_active:
                     raise BookingValidationError("Allocated stock is no longer active Inventory.")
@@ -1282,7 +1344,7 @@ def _deliver_single_booking_with_transfer_out(
                     raise BookingValidationError("Existing stock allocations must be preserved.")
                 if extra:
                     source = db.session.get(InventoryReceiptLocation, int(identity))
-                    additions[int(source.receipt.item_id)].append({"allocation_id": int(identity), "quantity": extra})
+                    additions[int(source.receipt.item_id if booking.fulfillment_mode=='REPLACEMENT' else booking.item_id)].append({"allocation_id": int(identity), "quantity": extra})
             for item_id, extra_lines in additions.items():
                 quantity = sum(r["quantity"] for r in extra_lines)
                 fulfillment_groups.append({"allocation": None, "item_id": item_id, "quantity": quantity, "lines": extra_lines})
@@ -1332,7 +1394,7 @@ def _deliver_single_booking_with_transfer_out(
             missing_groups = defaultdict(list)
             for identity, quantity in _customer_delivery.stock.items():
                 source = db.session.get(InventoryReceiptLocation, int(identity))
-                missing_groups[int(source.receipt.item_id)].append({"allocation_id": int(identity), "quantity": int(quantity)})
+                missing_groups[int(source.receipt.item_id if booking.fulfillment_mode=='REPLACEMENT' else booking.item_id)].append({"allocation_id": int(identity), "quantity": int(quantity)})
             fulfillment_groups = [{"allocation": None, "item_id": item_id,
                 "quantity": sum(row["quantity"] for row in stock_lines), "lines": stock_lines}
                 for item_id, stock_lines in sorted(missing_groups.items())]
@@ -1391,15 +1453,24 @@ def _deliver_single_booking_with_transfer_out(
         raise BookingValidationError(
             f"Transfer Out quantity must equal the Actual Delivery Quantity exactly ({physical_qty:,})."
         )
-    expected_item_qty: dict[int, int] = {}
-    for group in fulfillment_groups:
-        expected_item_qty[int(group["item_id"])] = expected_item_qty.get(int(group["item_id"]), 0) + int(group["quantity"])
-    actual_item_qty: dict[int, int] = {}
+    # Compare physical splits by their permanent position. The immutable
+    # allocation-to-receipt link continues to authorize an old reservation
+    # after a name change. Fresh quantities must still qualify today.
+    from collections import Counter
+    from ..items.stock_match import expand
+    expected, posted = Counter(), Counter()
+    if active_allocations:
+        for group in fulfillment_groups:
+            for part in group["lines"]:
+                expected[int(part["allocation_id"])] += int(part["quantity"])
     for transfer_line in transfer.lines:
-        item_id = int(transfer_line.item_id)
-        actual_item_qty[item_id] = actual_item_qty.get(item_id, 0) + int(transfer_line.quantity)
-    if actual_item_qty != expected_item_qty:
-        raise BookingValidationError("Transfer Out stock does not exactly match the Booking's physical fulfillment Items and quantities.")
+        posted[int(transfer_line.inventory_receipt_location_id)] += int(transfer_line.quantity)
+    if active_allocations and expected != posted:
+        raise BookingValidationError("Transfer Out stock does not match the selected physical positions.")
+    if not active_allocations and _customer_delivery is None:
+        allowed = {actual_item_id} if replacement_mode else expand([actual_item_id], lock=True)
+        if any(int(t.item_id) not in allowed for t in transfer.lines):
+            raise BookingValidationError("A selected stock source does not match the booked product and unit.")
 
     if _customer_delivery is not None:
         # Missing stock is recorded in the established allocation history only

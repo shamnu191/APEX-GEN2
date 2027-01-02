@@ -182,7 +182,7 @@ def review_summary(request_row, normalized, plans, sources):
                 receipt = source.receipt
                 entries.append({"allocation_id": str(source.id), "item_id": str(receipt.item_id),
                     "item_code": receipt.item.item_code, "item_name": receipt.item.item_name,
-                    "replacement": int(receipt.item_id) != int(original.item_id),
+                    "replacement": int(child["item_id"]) != int(original.item_id),
                     "inventory_id": str(receipt.id), "location_id": str(source.location_id),
                     "warehouse": source.location.warehouse.warehouse_code if source.location.warehouse else source.location.main_location,
                     "location": source.location.display_name, "batch": receipt.batch,

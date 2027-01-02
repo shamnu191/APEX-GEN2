@@ -26,6 +26,12 @@ LIFE = {'flow_delivery_request': ('batch_id',)}
 
 
 def definitions(workspace):
+    if workspace == 'healthcare':
+        from apex_runtime.stock_keys import NAME_SQL
+        # Name is a filter, never a substitute for a permanent posting key.
+        expr = NAME_SQL.format(field="item_name")
+        statement = f'ON public.items USING btree (({expr}))'
+        yield 'apx_stock_name_'+sha256(statement.encode()).hexdigest()[:12], 'items', 'btree', statement
     for table,fields in (SHARED | (LIFE if workspace=='life' else HEALTHCARE)).items():
         for col in fields:
             statement=f'ON public.{table} USING btree ({col})'

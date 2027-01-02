@@ -224,7 +224,12 @@
     });
     const poType = [row.po_type, row.marketplace_asn_po ? '(ASN invoicing)' : ''].filter(Boolean).join(' ');
     summary('order', [['PO type',poType], ['Delivery',row.delivery_mode || row.delivery_location], ['Schedule',date(row.schedule_date)]]);
-    summary('product-info', [['NUPCO',row.nupco_code], ['Item code',row.item_code], ['Item type',row.item_type]]);
+    const productInfo = [['NUPCO',row.nupco_code], ['Item code',row.item_code], ['Item type',row.item_type]];
+    if (row.eligible_stock_qty != null) {
+      productInfo.push(['Available', BigInt(row.eligible_stock_qty).toLocaleString() + ' ' + (row.stock_unit || '')]);
+      if (row.other_stock_units) productInfo.push(['Excluded','Same-name stock in other units']);
+    }
+    summary('product-info',productInfo);
     const price = value => value == null || value === '' ? '—' :
       [row.currency,money.format(value)].filter(Boolean).join(' ');
     summary('pricing', [['Unit price',price(row.price_wo_vat)], ['VAT',row.vat_rate == null ? null : row.vat_rate + '%'], ['Total incl. VAT',price(row.total_price)]]);

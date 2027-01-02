@@ -44,10 +44,14 @@ def stock_view(workspace, filters, *, size=10, receipt_scope=None):
     which = identity('_item')
     focus = identity('_receipt')
     if focus:
-        which_id = session.scalar(select(receipt.item_id).where(receipt.id == focus))
-        if not which_id or (which and which != which_id):
+        source = select(receipt.item_id).where(receipt.id == focus)
+        if which and not life:
+            from SIERRA_HEALTHCARE.app.modules.inventory.product_scope import members
+            source = source.where(receipt.item_id.in_(members([which])))
+        which_id = session.scalar(source)
+        if not which_id or (life and which and which != which_id):
             abort(404)
-        which = which_id
+        which = which or which_id
     is_detail = which is not None
     page = min(10000000, max(1, request.args.get('_p', 1, type=int)))
     keys = ['life_qty'] if life else ['total_qty', 'available_qty', 'held_stock']
@@ -95,6 +99,9 @@ def stock_view(workspace, filters, *, size=10, receipt_scope=None):
     if not selected:
         return jsonify(**data, missing=True, rows=[])
     details = item_data(selected)
+    if not life:
+        from SIERRA_HEALTHCARE.app.modules.items.stock_match import conflicts
+        details.update(id=str(which),other_stock_units=bool(conflicts([which])))
     options = {k:v for k,v in filters.items() if k not in ('sort','direction','qty_metric','qty_compare','qty_value')}
     if not life and summary and not focus:
         from SIERRA_HEALTHCARE.app.modules.inventory.flavour_stock import describe
@@ -146,9 +153,13 @@ def stock_view(workspace, filters, *, size=10, receipt_scope=None):
             path=loc, **values))
     if not life and by_receipt:
         from SIERRA_HEALTHCARE.app.modules.items.models import ItemFlavour
-        for rid,code,name in session.execute(select(receipt.id,ItemFlavour.code,ItemFlavour.name)
-                .join(ItemFlavour,ItemFlavour.id==receipt.flavour_id).where(receipt.id.in_(map(int,by_receipt)))):
-            by_receipt[(rid if rid in by_receipt else str(rid))].update(variant=details['name']+' — '+name,code=code)
+        for r in session.execute(select(receipt.id,receipt.item_id,item.item_code,item.item_name,
+                ItemFlavour.code,ItemFlavour.name)
+                .join(item,item.id==receipt.item_id).outerjoin(ItemFlavour,ItemFlavour.id==receipt.flavour_id)
+                .where(receipt.id.in_(by_receipt))):
+            by_receipt[r.id].update(source_item_id=str(r.item_id),
+                variant=r.item_name + (' — '+r.name if r.name else ''),
+                code=r.item_code + (' · '+r.code if r.code else ''))
     for lot in by_receipt.values():
         for key in keys:
             lot[key] = number(sum(Decimal(v[key]) for v in lot['positions']))

@@ -78,6 +78,11 @@ window.ApexFlavourGroups=function(host,initial,signal){
   host.replaceChildren();
   const status=document.createElement('div');status.dataset.fgStatus='';status.setAttribute('role','status');
   status.textContent=saved?'Flavour assigned.':'';host.append(status);
+  if(data.other_stock_units || data.item?.other_stock_units){
+   const warning=document.createElement('small');
+   warning.textContent='Same-name stock in other units is excluded.';
+   host.append(warning);
+  }
   for(const group of data.flavour_groups||[]){
    const section=document.createElement('details');section.id=id+'-'+group.id;
    section.innerHTML='<summary><span>'+esc(group.name)+(group.code?' · '+esc(group.code):'')+'</span><b>'+qty(group.quantity)+' '+esc(group.unit)+'</b></summary><div class="fg-batches"></div>';
@@ -94,7 +99,7 @@ window.ApexFlavourGroups=function(host,initial,signal){
      loaded=true;opened.set(group.id,url);
      const unit=esc(group.unit);
      area.innerHTML=result.rows.map(r=>'<article id="'+section.id+'-receipt-'+esc(r.receipt_id)+'"><div class="fg-line"><b>Batch '+esc(r.batch)+'</b><b>'+qty(r.qty)+' '+unit+'</b></div>'+
-      '<small>'+esc(r.reference)+' · MFG '+date(r.mfg_date)+' · EXP '+date(r.exp_date)+'</small>'+
+      '<small>'+esc([r.reference,r.source_code,r.shared_code,r.nupco_code].filter(Boolean).join(' · '))+' · MFG '+date(r.mfg_date)+' · EXP '+date(r.exp_date)+'</small>'+
       '<div class="fg-line"><span>Available '+qty(r.available_qty)+' · Held '+qty(r.held_stock)+(r.booked_qty!=null?' · Booked '+qty(r.booked_qty):'')+'</span>'+
       (r.assign_url?'<button class="btn btn-secondary" id="'+section.id+'-assign-'+esc(r.receipt_id)+'" type="button" data-fg-assign>Assign Flavour</button>':'')+'</div>'+
       '<details><summary>Locations · '+qty(r.location_count)+'</summary><div></div></details></article>').join('')||'<p>No matching batches.</p>';

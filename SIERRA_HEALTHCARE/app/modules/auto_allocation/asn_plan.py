@@ -37,8 +37,7 @@ class Stock:
     qty: int
 
 
-def item_key(name):
-    return ' '.join(name.split()).casefold()
+from apex_runtime.stock_keys import item_key
 
 
 def _minimum_asn_qty(form):

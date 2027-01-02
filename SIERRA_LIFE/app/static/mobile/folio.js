@@ -977,16 +977,16 @@ function itemPage(v,d){
   if(d.flavour_groups?.length && window.ApexFlavourGroups)
     return hero+title('Batches & locations',action('warehouse','sliders-horizontal','Filter','textAction'))+
       stockTools(v,d)+'<div data-folio-flavours></div>'+breakdown([x],d)+
-      disclosure('master','Item information','package',fact([allowed('item_code')&&['Item code',esc(x.code)],allowed('supplier')&&['Supplier',esc(x.supplier)],['Unit',esc(x.unit)]]));
+      disclosure('master','Item information','package',fact([allowed('item_code')&&['Item code',esc(x.code)],allowed('supplier')&&['Supplier',esc(x.supplier)],['Unit',esc(x.unit)],!life&&x.other_stock_units&&['Excluded', 'Same-name stock in other units']]));
   return hero+title('Batches & locations',action('warehouse','sliders-horizontal','Filter','textAction'))+
     stockTools(v,d)+pageBox(v,d)+group(d.rows.map(b=>stockGroup(v,d,b)).join('')+pager(d)+breakdown([x],d)+
     disclosure('master','Item information','package',fact([allowed('item_code')&&['Item code',esc(x.code)],allowed('nupco')&&['NUPCO Trade Code',esc(x.nupco)],
-      allowed('supplier')&&['Supplier',esc(x.supplier)],allowed('item_type')&&['Item type',esc(x.kind)],['Unit',esc(x.unit)]]))+
+      allowed('supplier')&&['Supplier',esc(x.supplier)],allowed('item_type')&&['Item type',esc(x.kind)],['Unit',esc(x.unit)],!life&&x.other_stock_units&&['Excluded', 'Same-name stock in other units']]))+
     (origin===v.kind?action('tools','list-tree',v.kind==='stock'?'Stock actions':'Register tools','secondary'):''));
 }
 function batchPage(v,d,x){
   headline('Batch details',esc(d.item.name),'');
-  return group(stockGroup(v,d,x,true)+wrap(fact([allowed('item_code')&&['Item code',esc(d.item.code)],...balances(d,x),
+  return group(stockGroup(v,d,x,true)+wrap(fact([allowed('item_code')&&['Item code',esc((!life&&x.code)||d.item.code)],...balances(d,x),
     ['Manufactured',formatDate(x.mfg)],['Expires',formatDate(x.exp)],['Shelf life remaining',x.shelf==null?'—':fmt(x.shelf)+'%'],
     ['Receipt',esc(x.ref)],['Received',formatDate(x.received)],['SFDA',words(x.sfda)],['Stock status',words(x.flag)]]))+
     cardList(entry('batches','All batches',qty(d.item[amountKey],d.item.unit)+' in this view','',sym('package','blue'))+

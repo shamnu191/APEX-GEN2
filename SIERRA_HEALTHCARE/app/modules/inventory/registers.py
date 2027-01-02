@@ -3,7 +3,6 @@
 Membership is separate from page detail. Calculated filters/sorts retain their
 complete SQL scope; only display-only aggregates are postponed until IDs exist.
 """
-from math import ceil
 
 from sqlalchemy import exists, func, or_, select
 
@@ -19,7 +18,8 @@ from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from .queries import _inventory_summary_conditions, inventory_summary_statement
-from .item_analysis import item_analysis_statement
+from .item_analysis import item_analysis_statement, selected_products
+from . import product_scope as products
 
 
 def summary_id_statement(filters):
@@ -33,7 +33,7 @@ def summary_id_statement(filters):
         # Text/date/master filters narrow source identities before movement
         # arithmetic. The authoritative positive-balance test still follows.
         source_ids=(select(InventoryReceiptLocation.id).select_from(InventoryReceipt)
-            .join(Item,Item.id==InventoryReceipt.item_id).join(Supplier,Supplier.id==Item.supplier_id)
+            .join(Item,Item.id==InventoryReceipt.item_id).outerjoin(Supplier,Supplier.id==Item.supplier_id)
             .join(ItemType,ItemType.id==Item.item_type_id)
             .join(InventoryReceiptLocation,InventoryReceiptLocation.receipt_id==InventoryReceipt.id)
             .join(Location,Location.id==InventoryReceiptLocation.location_id)
@@ -41,9 +41,11 @@ def summary_id_statement(filters):
             .where(*_inventory_summary_conditions(None,include_physical=False,**predicates)))
     balances=operational_location_balance_subquery('inventory_summary_membership',include_reservations=False,allocation_ids=source_ids)
     conditions=_inventory_summary_conditions(balances,**predicates)
-    return (select(Item.id.label('item_id')).select_from(InventoryReceipt)
+    links = products.mapping()
+    return (select(links.c.pool_id.label('item_id')).select_from(InventoryReceipt)
+        .join(links, links.c.item_id==InventoryReceipt.item_id)
         .join(Item,Item.id==InventoryReceipt.item_id)
-        .join(Supplier,Supplier.id==Item.supplier_id)
+        .outerjoin(Supplier,Supplier.id==Item.supplier_id)
         .join(ItemType,ItemType.id==Item.item_type_id)
         .join(balances,balances.c.receipt_id==InventoryReceipt.id)
         .join(Location,Location.id==balances.c.location_id)
@@ -53,19 +55,8 @@ def summary_id_statement(filters):
 
 def analysis_id_statement(user,filters):
     """Metadata membership, used only without quantity-dependent filters."""
-    from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
-    stmt=select(Item.id.label('item_id')).where(item_cost_visibility_predicate(user))
-    q=str(filters.get('search') or '').strip()
-    if q:
-        pattern=f'%{q}%'
-        stmt=stmt.where(or_(Item.item_code.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),Item.item_name.ilike(pattern),
-            exists(select(InventoryReceipt.id).where(InventoryReceipt.item_id==Item.id,
-                inventory_search(InventoryReceipt.inventory_ref,pattern)).correlate(Item))))
-    if filters.get('supplier_id'):stmt=stmt.where(Item.supplier_id==int(filters['supplier_id']))
-    if filters.get('item_type_id'):stmt=stmt.where(Item.item_type_id==int(filters['item_type_id']))
-    if filters.get('item_status')=='ACTIVE':stmt=stmt.where(Item.is_active.is_(True))
-    if filters.get('item_status')=='INACTIVE':stmt=stmt.where(Item.is_active.is_(False))
-    return stmt
+    links = products.mapping()
+    return select(Item.id.label('item_id')).where(Item.id.in_(selected_products(user,filters,links)))
 
 
 def _identity_order(statement,filters):
@@ -77,32 +68,21 @@ def _identity_order(statement,filters):
     return statement.order_by(column.desc() if str(filters.get('direction') or 'ASC').upper()=='DESC' else column.asc(),Item.id.asc())
 
 
-def _window(total,page,per_page):
-    pages=max(1,ceil(total/per_page))
-    page=max(1,int(page or 1))
-    return page if page<=pages else 1
+def _computed_page(query,page,size):
+    query=query.add_columns(func.count().over().label('matching_count')).limit(size)
+    rows=list(db.session.execute(query.offset((page-1)*size)))
+    if not rows and page>1:
+        page=1
+        rows=list(db.session.execute(query))
+    return Page(items=rows,page=page,per_page=size,total=int(rows[0].matching_count) if rows else 0)
 
 
 def summary_page(user,filters,*,include_booked,page,per_page):
-    matches=summary_id_statement(filters)
     page=max(1,int(page or 1))
-    numeric=str(filters.get('sort') or '').upper() in {'TOTAL_QTY','AVAILABLE_QTY','BOOKED_QTY','ON_HOLD_QTY'}
-    if numeric and not current_order():
-        ordered=inventory_summary_statement(**filters,booked_user=user,include_booked=include_booked)
-        identities=ordered.with_only_columns(ordered.selected_columns.item_id,maintain_column_froms=True)
-    else:
-        identities=_identity_order(matches,filters)
-    # Count unique parent identities once while choosing their page. Repeating
-    # the positive-stock membership query for a separate count doubled work.
-    window=identities.add_columns(func.count().over().label('matching_count'))
-    selected=list(db.session.execute(window.limit(per_page).offset((page-1)*per_page)))
-    if not selected and page>1:
-        page=1;selected=list(db.session.execute(window.limit(per_page)))
-    total=int(selected[0].matching_count) if selected else 0
-    ids=[int(row[0]) for row in selected]
-    details=inventory_summary_statement(**filters,booked_user=user,include_booked=include_booked,item_ids=ids)
-    rows={int(row.item_id):row for row in db.session.execute(details)} if ids else {}
-    return Page(items=[rows[i] for i in ids if i in rows],page=page,per_page=per_page,total=total)
+    # A complete projection with a window count avoids recomputing receipt
+    # membership, filters and normalized product keys in a second query.
+    query = inventory_summary_statement(**filters,booked_user=user,include_booked=include_booked)
+    return _computed_page(item_queue_order(query),page,per_page)
 
 
 def analysis_page(user,filters,*,include_operations,page,per_page):
@@ -112,31 +92,47 @@ def analysis_page(user,filters,*,include_operations,page,per_page):
     if calculated_filter or numeric_sort:
         projection=item_analysis_statement(user,filters=filters,include_operations=include_operations,
             lifecycle_columns=filters['lifecycle_columns'])
-    matches=(projection.order_by(None).with_only_columns(projection.selected_columns.item_id,maintain_column_froms=True)
-             if calculated_filter else analysis_id_statement(user,filters))
-    total=int(db.session.scalar(select(func.count()).select_from(matches.subquery())) or 0)
-    page=_window(total,page,per_page)
-    if numeric_sort:
-        identities=projection.with_only_columns(projection.selected_columns.item_id,maintain_column_froms=True)
-    else:
-        identities=_identity_order(matches,filters)
-    ids=list(db.session.scalars(identities.limit(per_page).offset((page-1)*per_page))) if total else []
+    if projection is not None:
+        return _computed_page(item_queue_order(projection),max(1,int(page or 1)),per_page)
+    page=max(1,int(page or 1))
+    identities=_identity_order(analysis_id_statement(user,filters),filters)
+    window=identities.add_columns(func.count().over().label('matching_count'))
+    selected=list(db.session.execute(window.limit(per_page).offset((page-1)*per_page)))
+    if not selected and page>1:
+        page=1
+        selected=list(db.session.execute(window.limit(per_page)))
+    total=int(selected[0].matching_count) if selected else 0
+    ids=[int(row[0]) for row in selected]
     details=item_analysis_statement(user,filters=filters,include_operations=include_operations,
         lifecycle_columns=filters['lifecycle_columns'],item_ids=ids)
     rows={int(row.item_id):row for row in db.session.execute(details)} if ids else {}
     return Page(items=[rows[i] for i in ids if i in rows],page=page,per_page=per_page,total=total)
 
 
+def _unit_totals(source,unit,keys):
+    from apex_runtime.stock_units import label
+    from ..items.stock_match import sql_unit
+    code = sql_unit(unit)
+    rows = db.session.execute(select(code,func.count(source.c.item_id),
+        *[func.sum(source.c[key]) for key in keys]).group_by(code).order_by(code)).all()
+    totals = {'total_items':sum(int(row[1]) for row in rows)}
+    for index,key in enumerate(keys,2):
+        if len(rows) < 2:
+            totals[key] = int(rows[0][index] or 0) if rows else 0
+        else:
+            totals[key] = ' · '.join(f"{int(row[index] or 0):,} {label(row[0]) if row[0] else 'unspecified'}"
+                                     for row in rows)
+    return totals
+
+
 def summary_totals(user,filters,*,include_booked):
     source=inventory_summary_statement(**filters,booked_user=user,include_booked=include_booked).order_by(None).subquery('inventory_requested_totals')
     keys=('total_qty','available_qty','booked_qty','on_hold_qty','held_stock')
-    row=db.session.execute(select(func.count(source.c.item_id),*[func.coalesce(func.sum(source.c[key]),0) for key in keys])).one()
-    return {'total_items':int(row[0]),**{key:int(row[index+1] or 0) for index,key in enumerate(keys)}}
+    return _unit_totals(source,source.c.stock_unit,keys)
 
 
 def analysis_totals(user,filters,*,include_operations):
     source=item_analysis_statement(user,filters=filters,include_operations=include_operations,
         lifecycle_columns=()).order_by(None).subquery('inventory_requested_analysis_totals')
     keys=('inventory_qty','available_qty','booked_qty','on_hold_qty','remaining_requirement','shortfall','surplus','held_stock')
-    row=db.session.execute(select(func.count(source.c.item_id),*[func.coalesce(func.sum(source.c[key]),0) for key in keys])).one()
-    return {'total_items':int(row[0]),**{key:int(row[index+1] or 0) for index,key in enumerate(keys)}}
+    return _unit_totals(source,source.c.stock_uom,keys)

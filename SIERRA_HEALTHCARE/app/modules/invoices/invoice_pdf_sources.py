@@ -103,33 +103,38 @@ def invoice_batch_data(user, invoice, lines):
             if direct_values.get(row.coverage_id, 0) <= 0:
                 continue
             replacement = row.method == 'REPLACEMENT'
-            # An invalid Original item relationship is not relabelled as genuine
-            # original product evidence merely because a batch has a similar name.
-            if not replacement and int(row.item_id) != int(selected[row.invoice_line_id].item_id):
-                continue
+            # The join on original_coverage_id is the exact commercial owner.
+            # Item and batch labels always describe the recorded physical issue.
             direct_physical.add((int(row.invoice_line_id), int(row.physical_id)))
             add(row.invoice_line_id, row, source=row.transfer_ref,
                 evidence=('direct_physical', int(row.physical_id)), shared=replacement, replacement=replacement)
 
     if recon_ids:
+        from ..delivery_notes.models import DeliveryNoteLine
+        from .models import InvoiceLine
+        original=aliased(DeliveryCoverage)
         assigned = reconciled_physical_subquery('invoice_pdf_reconciled_batches', reconciliation_ids=recon_ids)
         statement = (select(DeliveryReconciliationCoverage.id.label('coverage_id'), DeliveryReconciliationCoverage.invoice_line_id,
             DeliveryReconciliation.method, DeliveryReconciliation.reconciliation_ref, TransferOutLine.batch,
             TransferOutLine.mfg_date, TransferOutLine.exp_date, Item.id.label('item_id'), Item.item_code,
             Item.item_name, assigned.c.id.label('assigned_id'), assigned.c.physical_id,
+            func.coalesce(DeliveryNoteLine.item_id,InvoiceLine.item_id,Item.id).label('owner_item_id'),
             assigned.c.net_qty.label('quantity')).select_from(DeliveryReconciliationCoverage)
             .join(DeliveryReconciliation, DeliveryReconciliation.id == DeliveryReconciliationCoverage.reconciliation_id)
             .join(assigned, assigned.c.reconciliation_id == DeliveryReconciliation.id)
             .join(DeliveryPhysical, DeliveryPhysical.id == assigned.c.physical_id)
             .join(TransferOutLine, TransferOutLine.id == DeliveryPhysical.transfer_out_line_id)
             .join(Item, Item.id == TransferOutLine.item_id)
+            .outerjoin(original,original.id==DeliveryPhysical.original_coverage_id)
+            .outerjoin(DeliveryNoteLine,DeliveryNoteLine.id==original.delivery_note_line_id)
+            .outerjoin(InvoiceLine,InvoiceLine.id==original.invoice_line_id)
             .where(DeliveryReconciliationCoverage.invoice_line_id.in_(ids), assigned.c.net_qty > 0,
                    item_cost_visibility_predicate(user)).order_by(DeliveryReconciliationCoverage.id, assigned.c.id))
         for row in db.session.execute(statement):
             if recon_values.get(row.coverage_id, 0) <= 0:
                 continue
             replacement = row.method == 'REPLACEMENT'
-            if not replacement and int(row.item_id) != int(selected[row.invoice_line_id].item_id):
+            if not replacement and int(row.owner_item_id) != int(selected[row.invoice_line_id].item_id):
                 continue
             if (int(row.invoice_line_id), int(row.physical_id)) in direct_physical:
                 continue  # Already represented by the same complete physical pool.
@@ -173,7 +178,7 @@ def invoice_batch_data(user, invoice, lines):
         owner_id = func.coalesce(booking.fulfillment_owner_booking_id, booking.id)
         owner_booking = aliased(OperationsBooking)
         available = OperationsBatchAllocationLine.allocated_qty - OperationsBatchAllocationLine.issued_qty
-        allocation = (select(pending.c.invoice_line_id, booking.fulfillment_mode, owner_booking.booking_ref,
+        allocation = (select(pending.c.invoice_line_id, booking.item_id.label('owner_item_id'), booking.fulfillment_mode, owner_booking.booking_ref,
             OperationsBatchAllocationLine.id.label('allocation_line_id'),
             InventoryReceipt.item_id, InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
             Item.item_code, Item.item_name, available.label('quantity')).select_from(pending)
@@ -186,7 +191,7 @@ def invoice_batch_data(user, invoice, lines):
             .where(pending.c.effective_qty > 0, OperationsBatchAllocation.status == 'ACTIVE', available > 0,
                    item_cost_visibility_predicate(user)).order_by(pending.c.invoice_line_id, OperationsBatchAllocationLine.id))
         for row in db.session.execute(allocation) if has_bookings else ():
-            if row.fulfillment_mode != 'REPLACEMENT' and int(row.item_id) != int(selected[row.invoice_line_id].item_id):
+            if row.fulfillment_mode != 'REPLACEMENT' and int(row.owner_item_id) != int(selected[row.invoice_line_id].item_id):
                 continue
             add(row.invoice_line_id, row, source=row.booking_ref,
                 evidence=('booking_allocation', int(row.allocation_line_id)), kind='ALLOCATED', shared=True,
@@ -195,16 +200,17 @@ def invoice_batch_data(user, invoice, lines):
         # A Private/Cash accepted offer has the same permanent invoice obligation;
         # its allocation identity remains the existing offer line, never a fake PO.
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
-            DeliveryRequestOfferLine, DeliveryRequestOffer, DeliveryRequestOfferAllocationLine, DeliveryRequest,
+            DeliveryRequestLine, DeliveryRequestOfferLine, DeliveryRequestOffer, DeliveryRequestOfferAllocationLine, DeliveryRequest,
         )
         offer_line = aliased(DeliveryRequestOfferLine)
         owner_offer = func.coalesce(offer_line.fulfillment_owner_line_id, offer_line.id)
         available = DeliveryRequestOfferAllocationLine.allocated_qty - DeliveryRequestOfferAllocationLine.issued_qty
-        statement = (select(pending.c.invoice_line_id, offer_line.preparation_method, DeliveryRequestOffer.offer_ref,
+        statement = (select(pending.c.invoice_line_id, DeliveryRequestLine.item_id.label('owner_item_id'), offer_line.preparation_method, DeliveryRequestOffer.offer_ref,
             DeliveryRequestOfferAllocationLine.id.label('allocation_line_id'),
             InventoryReceipt.item_id, InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
             Item.item_code, Item.item_name, available.label('quantity')).select_from(pending)
             .join(offer_line, offer_line.id == pending.c.delivery_request_offer_line_id)
+            .join(DeliveryRequestLine, DeliveryRequestLine.id == offer_line.delivery_request_line_id)
             .join(DeliveryRequestOffer, DeliveryRequestOffer.id == offer_line.offer_id)
             .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestOffer.delivery_request_id)
             .join(DeliveryRequestOfferAllocationLine, DeliveryRequestOfferAllocationLine.offer_line_id == owner_offer)
@@ -215,7 +221,7 @@ def invoice_batch_data(user, invoice, lines):
                 DeliveryRequest.status.in_(('ACCEPTED', 'COMPLETED')), item_cost_visibility_predicate(user))
             .order_by(pending.c.invoice_line_id, DeliveryRequestOfferAllocationLine.id))
         for row in db.session.execute(statement) if has_offers else ():
-            if row.preparation_method != 'REPLACEMENT' and int(row.item_id) != int(selected[row.invoice_line_id].item_id):
+            if row.preparation_method != 'REPLACEMENT' and int(row.owner_item_id) != int(selected[row.invoice_line_id].item_id):
                 continue
             add(row.invoice_line_id, row, source=row.offer_ref,
                 evidence=('offer_allocation', int(row.allocation_line_id)), kind='ALLOCATED', shared=True,

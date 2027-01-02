@@ -6,6 +6,7 @@
   {% include 'components/aurora_dialog.html' %}
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   {% include 'components/app_icons.html' %}
+  <link rel="preload" as="script" href="{{ host_script }}">
   <title>{{ page_title }}</title>
   <style>
     {{ loading_css|safe }}
@@ -29,13 +30,17 @@
   window.ApexDocumentCover = (() => {
     const byId = id => document.getElementById('apexModuleLoading' + id);
     const box = document.getElementById('apexHostLoading');
-    const original = byId('Title').textContent;
+    // Home may be only the authenticated container for a saved tab.
+    // Avoid ever painting its name before the authorized selection is known.
+    const initial = byId('Title').textContent;
+    const original = initial==='Preparing Home Data…' ? '' : initial;
     const action = byId('Return');
     let deadline;
     action.textContent = 'Return to Home';
     action.onclick = () => location.assign(box.dataset.home);
     byId('Retry').onclick = () => location.replace(location.href);
-    function fail(message) {
+    function fail(message,method) {
+      if(method)box.dataset.method=method;
       clearTimeout(deadline);
       box.hidden = false;
       byId('').classList.add('is-error');
@@ -44,18 +49,25 @@
       byId('Retry').hidden = box.dataset.method !== 'GET';
       action.hidden = false;
     }
-    function show(label, method) {
+    function show(label, method, stay=false) {
       clearTimeout(deadline);
       if (method) box.dataset.method = method;
-      byId('').classList.remove('is-error');
-      byId('').hidden = box.hidden = false;
-      byId('Title').textContent = label || original;
-      byId('Message').textContent = 'Loading the information needed for this page.';
-      byId('Retry').hidden = action.hidden = true;
+      // A native browser traversal may not expose its URL until arrival.
+      // Keep the same animation while awaiting the authorized label.
+      const title=label===null?'':(label||original);
+      if(byId('').classList.contains('is-error'))byId('').classList.remove('is-error');
+      if(box.hidden)box.hidden=false;
+      if(byId('').hidden)byId('').hidden=false;
+      if(byId('Title').textContent!==title)byId('Title').textContent=title;
+      const message=box.dataset.method==='POST'?'Waiting for the server to confirm your submission.':'Loading the information needed for this page.';
+      if(byId('Message').textContent!==message)byId('Message').textContent=message;
+      byId('Retry').hidden=true;
+      action.hidden=!stay;
       deadline = setTimeout(() => fail('Preparation took too long. Check the connection before continuing.'), 45000);
     }
     function hide() {
       clearTimeout(deadline);
+      if(box.hidden)return;
       const theme = document.querySelector('body>iframe:not([inert])')?.contentDocument?.documentElement?.dataset.theme;
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
       box.hidden = true;

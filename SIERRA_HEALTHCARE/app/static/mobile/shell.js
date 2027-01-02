@@ -262,6 +262,7 @@
     function openItem(item){
       jumpTo(item.url,()=>catalog().some(r=>r.key===item.key&&item.url===r.url));
     }
+    let lastHome;
     function paintHome(){
       if(!home||!tick())return;
       const all=catalog(), map=new Map(all.map(r=>[r.key,r]));
@@ -277,6 +278,11 @@
           if(cards.length>=6)break;
         }
       }
+      const items=recentKeys().map(key=>map.get(key)).filter(Boolean);
+      const revision=JSON.stringify([cache?.metadata?.catalog_revision,pins,
+        cards.map(item=>[item.key,item.name,item.url]),items.map(item=>[item.key,item.name,item.url])]);
+      if(lastHome===revision)return;
+      lastHome=revision;
       grid.replaceChildren();
       for(const item of cards){
         const tile=el('span','am-tile');
@@ -287,7 +293,6 @@
         grid.append(b);
       }
       if(!cards.length)grid.append(button('Explore modules','am-add-tab',menu,'Explore modules'));
-      const items=recentKeys().map(key=>map.get(key)).filter(Boolean);
       const list=limit=>{
         const group=el('div','am-list');
         for(const item of items.slice(0,limit))group.append(row(item.name,item.parent_name,glyph(item),()=>openItem(item)));

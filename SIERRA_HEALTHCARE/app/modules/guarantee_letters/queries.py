@@ -100,18 +100,27 @@ def batch_page(user,line_id,args):
     from SIERRA_HEALTHCARE.app.modules.asn_booking.services import validate_asn_line
     validate_asn_line(line)
     # Item filtering reaches the canonical balance query before aggregation.
-    active=eligible_sources(item_ids=[line.item_id]).subquery('gl_item_stock')
-    cols=(active.c.item_id,active.c.batch,active.c.mfg_date,active.c.exp_date)
+    from ..items.stock_match import expand
+    from ..transfer_out.queries import product_source_scope
+    from ..items.models import Item
+    ids=expand([line.item_id])
+    active=product_source_scope(eligible_sources(item_ids=sorted(ids)),user).add_columns(
+        Item.stock_uom.label('source_unit')).subquery('gl_item_stock')
+    # One printable batch row per date identity. Each position is retained
+    # separately in the selected evidence and decremented at most once.
+    cols=(active.c.batch,active.c.mfg_date,active.c.exp_date)
     stmt=select(*cols,func.min(active.c.inventory_id).label('anchor_id'),func.sum(active.c.available_qty).label('quantity'),
+        func.array_agg(func.distinct(active.c.item_code)).label('codes'),func.min(active.c.source_unit).label('unit'),
         func.count(func.distinct(active.c.allocation_id)).label('positions')).group_by(*cols)
     if args.get('q'):stmt=stmt.where(active.c.batch.ilike(pattern(args['q']),escape='\\'))
     stmt,info=page_info(stmt.order_by(active.c.exp_date,active.c.batch,active.c.mfg_date),args.get('page'),args.get('per_page'))
-    return {'rows':[{'id':str(r.anchor_id),'item_id':str(r.item_id),'batch':r.batch,'mfg_date':r.mfg_date.isoformat(),
-        'exp_date':r.exp_date.isoformat(),'available_qty':str(r.quantity),'position_count':r.positions,'uom':'units'} for r in db.session.execute(stmt)],**info}
+    return {'rows':[{'id':str(r.anchor_id),'item_id':str(line.item_id),'source_codes':sorted(filter(None,r.codes)),'batch':r.batch,'mfg_date':r.mfg_date.isoformat(),
+        'exp_date':r.exp_date.isoformat(),'available_qty':str(r.quantity),'position_count':r.positions,'uom':'PCS' if r.unit=='H87' else r.unit} for r in db.session.execute(stmt)],**info}
 
 
-def source_positions(item_ids,identities=None,*,limit=10000):
-    stmt=eligible_sources(item_ids=sorted(set(item_ids)))
+def source_positions(item_ids,identities=None,*,limit=10000,actor=None):
+    from ..transfer_out.queries import product_source_scope
+    stmt=product_source_scope(eligible_sources(item_ids=sorted(set(item_ids))),actor)
     if identities:
         # Exact canonical batch attributes; text alone never selects a batch.
         stmt=stmt.where(or_(*( (InventoryReceipt.item_id==i)&(InventoryReceipt.batch==b)&(InventoryReceipt.mfg_date==m)&(InventoryReceipt.exp_date==e) for i,b,m,e in identities)))

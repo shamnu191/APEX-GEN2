@@ -83,12 +83,19 @@
     for (const r of records.values()) if (r.frame) r.frame.inert = true;
     location.replace(url);
   }
+  let catalogRevision, hubRevision;
   function configure(cfg) {
     if (owner && (owner !== cfg.cache_scope || workspace !== cfg.workspace)) {
       end(home.href);
       return;
     }
     const first = !owner;
+    // The authenticated server supplies the revision on every document.
+    // Active-page flags are document-local and excluded from that revision.
+    const hubs=JSON.stringify(cfg.tab_hubs||[]);
+    if(!first && cfg.catalog_revision && cfg.catalog_revision===catalogRevision && hubs===hubRevision)return;
+    catalogRevision=cfg.catalog_revision;
+    hubRevision=hubs;
     owner = cfg.cache_scope;
     workspace = cfg.workspace;
     const suffix = workspace + ':' + cfg.user_id + ':' + owner;
@@ -101,7 +108,7 @@
       if (!local(target)) return;
       const options = paths.get(path(target)) || [];
       if (options.some(k=>catalog.get(k).url===target.href)) return;
-      catalog.set(key,{key,label,url:target.href,icon});
+      catalog.set(key,{key,label,url:target.href,icon,hash:target.hash,params:[...target.searchParams]});
       options.push(key);
       paths.set(path(target),options);
     }
@@ -111,7 +118,9 @@
     for (const hub of cfg.tab_hubs || []) add('@hub:'+hub.key,hub.name,hub.url);
     for (const m of cfg.catalog) {
       if (m.alias_for) continue;
-      add(m.key,m.endpoint==='invoices.list_invoices' ? 'Invoices' : m.name,m.url,m.icon_svg);
+      const label=m.endpoint==='operations.order_tracking' && m.name==='Sales Orders'?'Sales PO':
+        m.endpoint==='invoices.list_invoices' && m.name==='Invoices'?'Invoicing':m.name;
+      add(m.key,label,m.url,m.icon_svg);
     }
     if (first) {
       const layout = get(storageKey);
@@ -129,10 +138,11 @@
   function destination(u) {
     if (!local(u)) return;
     const choices = paths.get(path(u)) || [];
+    if(choices.length<=1)return choices[0];
     return choices.find(key => {
-      const v=address(catalog.get(key).url);
-      return v.hash===u.hash && [...v.searchParams].every(([k,x])=>u.searchParams.get(k)===x);
-    }) || choices[0];
+      const v=catalog.get(key);
+      return v.hash===u.hash && v.params.every(([k,x])=>u.searchParams.get(k)===x);
+    }) || choices.find(k=>!catalog.get(k).hash);
   }
   function actualPage(cfg,u,r) {
     const direct = destination(u);
@@ -190,26 +200,107 @@
       paintCover();
     },true);
   }
+  // Only an authorized destination may name a transition. An unresolved
+  // detail is neutral until its own authorized catalog identifies the owner.
+  const titleFor=key=>{
+    const name=catalog.get(key)?.label || 'APEX';
+    return 'Preparing '+name+(/\bdata$/i.test(name)?'':' Data')+'…';
+  };
+  let ticket=0;
+  function depart(win,doc,url,method='GET',localRead=false){
+    const r=record(win);
+    if(!r || ending || r.frame.contentDocument!==doc || !r.view)return;
+    const u=address(url,win.location.href);
+    const key=destination(u);
+    const visit={id:++ticket,source:doc,key,method,localRead,
+      target:method==='GET' && local(u)?u.href:null};
+    r.pending=visit;
+    r.preview=key;
+    r.error=null;
+    if(active===r){
+      // Keep the tab key, scope, visit and outer URL committed to the
+      // current document until its successor finishes successfully.
+      generation++;
+      paintCover();
+      draw();
+    }
+    return {id:visit.id,label:catalog.get(key)?.label||'APEX'};
+  }
+  function cancel(win,doc,id){
+    const r=record(win);
+    if(!r || r.pending?.id!==id || r.pending?.source!==doc || r.frame.contentDocument!==doc)return;
+    r.pending=r.preview=null;
+    generation++;
+    if(r===active){paintCover();draw();}
+  }
   function paintCover() {
     if (ending || documentExit || !active) return;
-    if(accountBack)accountBack.textContent=recovering()?'Back to workspace':'Return to Home';
-    if (active.shell || active.loaded) cover?.hide();
-    else if (active.error) cover?.fail(active.error);
-    else cover?.show('Preparing '+(catalog.get(active.key)?.label || 'APEX')+' Data…',active.method);
+    const v=active.pending;
+    const canStop=v?.source && v.method==='GET' && !v.localRead;
+    if(accountBack)accountBack.textContent=canStop?'Stay Here':recovering()?'Back to workspace':'Return to Home';
+    if(active.error)cover?.fail(active.error,active.method);
+    else if(v && !v.localRead)cover?.show(v.awaiting?null:titleFor(v.key),v.method,canStop);
+    else if(active.loaded || v?.localRead)cover?.hide();
+    else cover?.show(titleFor(active.preview || active.key),active.method);
+  }
+  function arriving(win,doc){
+    const r=record(win);
+    if(!r || ending || r.frame.contentDocument!==doc || r.pending?.source===doc)return;
+    const v=r.pending;
+    const key=destination(address(win.location.href)) || v?.key || r.preview;
+    if(v){v.source=null;v.localRead=false;v.awaiting=false;v.key=key;}
+    r.loaded=r.shell=false;
+    r.preview=key;
+    if(r===active)paintCover();
+    return catalog.get(key)?.label || 'APEX';
   }
   function presenting(win,doc,phase) {
     const r=record(win);
-    if (!r || ending || r.frame.contentDocument!==doc) return;
-    if (phase==='ready' || phase==='failed') r.loaded=true;
-    else if (phase!=='shell') return;
-    r.shell=true;
-    if (active===r) paintCover();
+    if (!r || ending || r.frame.contentDocument!==doc || r.pending?.source===doc) return;
+    // The parent owns the entire document animation, including intermediate
+    // shell paints. A child only exposes its content or its own failure UI.
+    if(phase!=='ready' && phase!=='failed')return;
+    if(phase==='ready' && r.resolved && catalog.has(r.resolved)){
+      if(r.source && r.resolved!=='@profile')leaveAccount(r);
+      if(r.key!==r.resolved)r.key=r.resolved;
+      r.resolved=null;
+      rememberScope(r,address(win.location.href));
+      sync(r);
+    }
+    r.preview=r.pending=null;
+    r.loaded=r.shell=true;
+    r.error=null;
+    generation++;
+    if (active===r){paintCover();draw();}
   }
+  // A safe retry stays inside this frame and targets the failed GET.
+  // No submitted form body is retained or replayed.
+  accountBack?.addEventListener('click',event=>{
+    const visit=active?.pending;
+    if(!visit?.source || visit.method!=='GET' || active.error)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    active.frame?.contentWindow?.ApexModuleLoading?.stayHere?.();
+  },true);
+  accountRetry?.addEventListener('click',event=>{
+    const r=active, v=r?.pending;
+    if(!v)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    if(v.method!=='GET' || !v.target || ending || !r.frame)return;
+    if(v.source){
+      r.frame.contentWindow?.ApexModuleLoading?.stayHere?.();
+      r.frame.contentWindow?.location.assign(v.target);
+      return;
+    }
+    r.error=null;
+    r.pending={...v,id:++ticket};
+    paintCover();
+    r.frame.src=v.target;
+  },true);
   function draw() {
     if (!active?.view || ending) return;
     const rows = order.map(id=>{
       const r=records.get(id);
-      const item=catalog.get(r.preview || r.key) || catalog.get('@home');
+      const item=catalog.get(r.pending ? r.pending.key : r.preview || r.key) || {label:'APEX'};
       return {id,label:item.label,icon:item.icon};
     });
     active.view.paint({active:active.id,collapsed,open:order.slice()},rows,generation);
@@ -312,6 +403,7 @@
     function unavailable() {
       if (r.frame!==el || !records.has(r.id) || ending) return;
       r.error='The destination could not be reached. Check your connection and retry.';
+      if(r.pending){r.pending.source=null;r.method=r.pending.method;}
       r.shell=r.loaded=false;
       if (r===active) paintCover();
     }
@@ -324,7 +416,7 @@
         if (/^\/(?:life\/)?(?:login|logout|choose-workspace|auth\/|reset-password)/.test(win.location.pathname))
           return end(win.location.href);
         if (!doc.getElementById('apexWorkspaceTabs')) {
-          if (doc.querySelector('form [name="password"]') || /403|forbidden|access denied/i.test(doc.title))
+          if (doc.querySelector('form [name="password"]'))
             return end(home.href);
           if (!doc.body?.textContent.trim()) return unavailable();
           const back=doc.createElement('button');
@@ -332,8 +424,7 @@
           back.type='button';
           back.onclick=()=>{ if(active===r){if(r.source)backFromProfile(r);else win.location.replace(clean(r));} };
           doc.body.prepend(back);
-          r.preview=null;
-          r.method='GET';
+          r.preview=r.resolved=null;
           win.addEventListener('keydown',cycle,true);
           presenting(win,doc,'failed');
         }
@@ -425,7 +516,7 @@
   window.navigation?.addEventListener('navigate',event=>{
     if (ending || event.destination.sameDocument || !['reload','traverse'].includes(event.navigationType)) return;
     documentExit=event.signal;
-    cover?.show('Preparing '+(catalog.get(active?.key)?.label || 'APEX')+' Data…','GET');
+    cover?.show(titleFor(destination(address(event.destination.url))),'GET');
     event.signal.addEventListener('abort',()=>{
       if (documentExit!==event.signal) return;
       documentExit=null;
@@ -435,13 +526,13 @@
   window.addEventListener('pagehide',event=>{
     if (!event.persisted) return;
     for (const r of records.values()) setActivity(r,false);
-    cover?.show();
+    if(!documentExit)cover?.show(titleFor(active?.pending?.key||active?.key),'GET');
   });
   window.addEventListener('pageshow',event=>{
     if (event.persisted) location.replace(clean(active));
   });
   window.ApexTabHost=Object.freeze({
-    presenting,
+    depart, cancel, arriving, presenting,
     get leaving() { return ending; },
     isActive: win => !!active && record(win)===active && !ending,
     scope: win => record(win)?.id || '',
@@ -454,19 +545,25 @@
       if (ending || !records.has(r.id)) return;
       const actual=actualPage(cfg,address(win.location.href),r);
       if (!actual && !catalog.has(r.key)) return end(home.href);
-      if (r.source && actual && actual!=='@profile') leaveAccount(r);
-      if (actual && actual!==r.key) {
-        r.visit.clear();
-        r.key=actual;
+      // Only the new frame gets a fresh local visit. The key is committed
+      // in presenting(ready), after the required data actually renders.
+      if (actual && actual!==r.key) r.visit.clear();
+      r.resolved=actual;
+      r.preview=actual;
+      if(r.pending){
+        r.pending.key=actual;
+        r.pending.awaiting=false;
+        r.pending.source=null;
+        r.pending.localRead=false;
       }
-      r.preview=null;
       r.view=view;
       r.error=null;
       r.method=win.APEX_MODULE_LOADING_CONFIG?.method || 'GET';
-      r.frame.title=catalog.get(r.key).label;
+      r.frame.title=catalog.get(actual)?.label || 'APEX';
+      if(r===active)paintCover();
       const valid=()=>records.has(r.id) && r.view===view && !ending && win.document===node.ownerDocument;
       const update=()=>{
-        if (!valid()) return;
+        if (!valid() || r.pending || r.resolved) return;
         const u=address(win.location.href);
         rememberScope(r,u);
         sync(r);
@@ -475,26 +572,17 @@
       win.addEventListener('pagehide',()=>{
         if (r.view!==view) return;
         r.loaded=r.shell=false;
-        r.method=win.APEX_PENDING_METHOD || 'GET';
+        r.method=win.APEX_PENDING_METHOD || r.pending?.method || 'GET';
+        if(r.pending){r.pending.source=null;r.pending.localRead=false;}
+        else r.pending={id:++ticket,source:null,awaiting:true,method:r.method};
         r.view=null;
+        r.resolved=null;
         if (r===active && records.has(r.id)) paintCover();
       },{once:true});
       win.navigation?.addEventListener('currententrychange',update);
       win.addEventListener('popstate',update);
-      win.navigation?.addEventListener('navigate',e=>{
-        if (!valid() || e.defaultPrevented || e.destination.sameDocument || e.formData || e.downloadRequest!=null) return;
-        const u=address(e.destination.url);
-        const key=destination(u);
-        if (!key || key===r.key || u.searchParams.has('download') || u.searchParams.has('export')) return;
-        r.preview=key;
-        generation++;
-        draw();
-        const clear=()=>{
-          if (valid() && r.preview===key) {r.preview=null;generation++;draw();}
-        };
-        e.signal.addEventListener('abort',clear,{once:true});
-        queueMicrotask(()=>{if(e.defaultPrevented)clear();});
-      });
+      // module_loading.js is the single native-navigation observer. It
+      // runs after this frame's unsaved-change guard has had its decision.
       update();
       draw();
       setActivity(r,r===active);
@@ -504,6 +592,11 @@
         if (!local(target)) return false;
         const key=destination(target);
         const href=chrome && key ? catalog.get(key).url : target.href;
+        // Explicit programmatic launches may bypass native click bubbling
+        // and the first about:blank visit has no reliable navigate event.
+        if(win.ApexModuleLoading)win.ApexModuleLoading.tabTransition(href,catalog.get(key)?.label);
+        else depart(win,node.ownerDocument,href);
+        if(!win.navigator.onLine && win.ApexModuleLoading)return true;
         win.location.assign(href);
         return true;
       }
@@ -517,7 +610,8 @@
           if (!valid() || active!==r || !r.view?.dirty()) return false;
           const target=address(url,win.location.href);
           if(!local(target)||!/^\/(?:life\/)?tasks(?:\/|$)/.test(target.pathname))return false;
-          const next=make(destination(target)||'@home');
+          const next=make(destination(target)||[...catalog.keys()].find(k=>path(address(catalog.get(k).url)).endsWith('/tasks'))||'@home');
+          next.pending={id:++ticket,key:destination(target),method:'GET',target:target.href};
           next.inboxDestination=target.href;
           activate(next);
           return true;
@@ -557,7 +651,9 @@
     paintCover();
     mount(active);
   } else {
-    active.key=requested || '@home';
+    active.key=requested || active.key;
+    active.pending={id:++ticket,key:requested,method,target:method==='GET'&&local(here)?here.href:null};
+    paintCover();
     active.method=method;
     mount(active,initial);
   }

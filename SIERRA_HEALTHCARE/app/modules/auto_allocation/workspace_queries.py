@@ -109,11 +109,8 @@ def load_lines(user, filters=None, *, po_ids=None, item_ids=None, line_ids=None,
 
 
 def sources_for(item_ids):
-    ids = sorted({int(x) for x in item_ids}); rows = []
-    for offset in range(0,len(ids),1000):
-        rows.extend(queries.source_rows(ids[offset:offset + 1000],maximum=rules.MAX_SOURCES - len(rows)))
-        if len(rows) > rules.MAX_SOURCES:
-            raise rules.AllocationError('More than 60,000 stock sources match. Narrow the selected demand before allocating.')
+    # Expand once across the complete selection, including aliases on later pages.
+    rows = queries.source_rows(sorted({int(x) for x in item_ids}),maximum=rules.MAX_SOURCES)
     return services.source_payloads(rows)
 
 

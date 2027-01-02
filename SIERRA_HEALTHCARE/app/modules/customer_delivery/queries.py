@@ -90,8 +90,10 @@ def original_reconciliation_coverage_subquery(assigned,name='original_reconcilia
         original_note.operations_order_line_id,
         case((shipment.delivery_request_id.is_not(None),original_invoice.operations_order_line_id)),
         case((and_(physical.delivery_note_id.is_(None),legacy_bookings.c.line_count==1),legacy_bookings.c.line_id)))
-    sources=select(assigned.c.reconciliation_id,assigned.c.item_id,assigned.c.net_qty,
-        anchor.label('anchor_line_id')).join(physical,physical.id==assigned.c.physical_id)\
+    owner_item=func.coalesce(original_note.item_id,original_invoice.item_id,
+        line_booking.item_id,shipment_booking.item_id,assigned.c.item_id)
+    sources=select(assigned.c.reconciliation_id,owner_item.label('item_id'),assigned.c.net_qty,
+        anchor.label('anchor_line_id')).select_from(assigned).join(physical,physical.id==assigned.c.physical_id)\
         .join(shipment,shipment.id==physical.shipment_id).join(transfer_line,transfer_line.id==physical.transfer_out_line_id)\
         .outerjoin(original,original.id==physical.original_coverage_id)\
         .outerjoin(original_invoice,original_invoice.id==original.invoice_line_id)\

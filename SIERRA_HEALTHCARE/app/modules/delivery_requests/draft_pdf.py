@@ -62,6 +62,9 @@ def draft_pdf_comparisons(request_lines, payload, allocations_by_id, items_by_id
 
     selected_qty = defaultdict(int)
 
+    from ..items.stock_match import resolve
+    members = resolve(items_by_id) if not is_private else {i:{i} for i in items_by_id}
+
     def physical_group(raw,kind):
         iid = positive_int64(raw.get('item_id'), 'Stock Item')
         if iid not in items_by_id:
@@ -76,7 +79,7 @@ def draft_pdf_comparisons(request_lines, payload, allocations_by_id, items_by_id
             source_id = positive_int64(row.get('allocation_id'), 'Stock source')
             amount = positive_int64(row.get('quantity'), 'Selected Batch Quantity')
             source = allocations_by_id.get(source_id)
-            if source is None or int(source.receipt.item_id) != iid:
+            if source is None or int(source.receipt.item_id) not in members[iid]:
                 raise ValueError('A stock source does not belong to its proposed Item.')
             if source_id in shown:
                 raise ValueError('A stock source must occur only once within each proposed item.')
@@ -281,11 +284,9 @@ def build_preparation_summary_pdf(request_id, payload, actor):
         items = {int(item.id): item for item in db.session.scalars(select(Item).where(*item_scope))} if item_ids else {}
         if set(items) != item_ids:
             raise ValueError('A proposed Item is inactive or outside the authorized request scope.')
+        from .offer_sources import position_statement
         sources = {int(source.id): source for source in db.session.scalars(
-            select(InventoryReceiptLocation).where(InventoryReceiptLocation.id.in_(source_ids)).options(
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.stock_removal),
-                joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
-                joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))
+            position_statement(row, actor, source_ids)
         ).unique()} if source_ids else {}
         if set(sources) != source_ids:
             raise ValueError('A selected Batch / Location no longer belongs to this workspace.')

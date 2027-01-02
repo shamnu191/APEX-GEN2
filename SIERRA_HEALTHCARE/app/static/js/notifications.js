@@ -100,7 +100,7 @@
 
   let running = false, summary, busy = false, waiters = [], subscription, panelRead, registerRead;
   let sequence = 0, panelPage = 1, pageRevision = 0, generation = 0, alarm;
-  const access=(()=>{try{return JSON.parse($('apexQuickModulesState')?.textContent||'null');}catch(_){return null;}})();
+  const access=(()=>{try{return window.ApexQuickModulesCache?.metadata || JSON.parse($('apexQuickModulesState')?.textContent||'null');}catch(_){return null;}})();
   const namespace=['apex','actions','0340',workspace,user,
     access?.cache_scope || 'session',access?.catalog_revision || ''].join(':');
   const endpoint = url(cfg.count_url);

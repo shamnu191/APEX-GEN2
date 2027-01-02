@@ -28,9 +28,15 @@ def may_assign():
         [('inventory.list_inventory','edit'), ('inventory.inventory_summary','view')])
 
 
+def product_flavours(item_id):
+    from .product_scope import members
+    return list(db.session.scalars(select(F).where(F.item_id.in_(members([item_id])))
+                                 .order_by(F.name, F.id)))
+
+
 def describe(item, query, options=None, receipt_scope=None):
     from .queries import inventory_summary_detail_statement
-    flavours=choices_for([item.id], active_only=False).get(item.id,[])
+    flavours=product_flavours(item.id)
     if not flavours:
         return {}
     scoped = dict(options or {})

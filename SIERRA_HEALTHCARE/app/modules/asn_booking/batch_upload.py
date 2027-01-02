@@ -14,26 +14,24 @@ from .access import require_action
 
 def _sources(user, ids, lock):
     require_action(user, 'allocate')
+    from ..items.stock_match import resolve
+    from ..transfer_out.queries import product_source_scope
+    matching = resolve(ids, lock=lock)
+    physical = sorted({pk for members in matching.values() for pk in members})
     if lock:
-        lock_fefo_sources(None, sorted(ids), ())
+        lock_fefo_sources(None, physical, ())
     stock = defaultdict(dict)
-    # Operations ASN allocators use all active Healthcare warehouses. Respect narrower
-    # assignments as well on profiles carrying an explicit warehouse list.
-    allowed = getattr(user,'warehouse_ids',None)
-    source=eligible_sources(None,sorted(ids)).where(item_cost_visibility_predicate(user)).add_columns(
-        InventoryReceipt.stock_uom.label('receipt_unit'),Item.stock_uom.label('item_unit')).subquery()
-    from ..items.excel_units import valid_labels
-    rows = db.session.execute(select(source).order_by(*source_order(source.c))).mappings().all()
-    aliases = valid_labels({(r['item_id'], r['receipt_unit'], r['item_unit']) for r in rows})
-    for row in rows:
-        if ((row['receipt_unit'] or row['item_unit'] or 'H87') != (row['item_unit'] or 'H87')
-                and (row['item_id'], row['receipt_unit'], row['item_unit']) not in aliases):
-            continue
-        if allowed is not None and row['warehouse_id'] not in allowed:
-            continue
-        key = (row['item_id'], row['batch'], str(row['mfg_date'] or ''), str(row['exp_date'] or ''))
+    # Temporary quantity buckets only. Instructions retain the exact PO ID
+    # and every deduction retains the exact source position.
+    pool = {i:min(members) if members else i for i,members in matching.items()}
+    source_pool = {pk:pool[i] for i,members in matching.items() for pk in members}
+    if not physical:
+        return stock, pool
+    source = product_source_scope(eligible_sources(None, physical), user).subquery()
+    for row in db.session.execute(select(source).order_by(*source_order(source.c))).mappings():
+        key = (source_pool[row['item_id']], row['batch'], str(row['mfg_date'] or ''), str(row['exp_date'] or ''))
         stock[key][int(row['allocation_id'])] = int(row['available_qty'])
-    return stock
+    return stock, pool
 
 
 def label(raw):
@@ -43,7 +41,7 @@ def label(raw):
 def validate(user,groups,pending,by_id,errors,lock):
     if not pending:
         return
-    stock = _sources(user,{by_id[i].item_id for _,_,i in pending}, lock)
+    stock, pool = _sources(user,{by_id[i].item_id for _,_,i in pending}, lock)
     batches = defaultdict(list)
     for key in stock:
         batches[key[:2]].append(key)
@@ -53,18 +51,18 @@ def validate(user,groups,pending,by_id,errors,lock):
         line=by_id[i]
         try:
             dates = [parse(raw.get(k), k.upper(), True) for k in ('mfg','exp')]
-            keys = [key for key in batches[(line.item_id,r['batch'])] if all(
+            keys = [key for key in batches[(pool.get(line.item_id,line.item_id),r['batch'])] if all(
                 d is None or key[pos]==d.isoformat() for pos,d in enumerate(dates,2))]
             if len(keys)>1:
                 raise ValueError('Ambiguous batch. Specify MFG and EXP to identify one lot.')
             if not keys:
-                if batches[(line.item_id,r['batch'])]:
+                if batches[(pool.get(line.item_id,line.item_id),r['batch'])]:
                     raise ValueError('MFG or EXP does not match eligible inventory.')
-                keys=[(line.item_id,r['batch'],*(str(v or '') for v in dates))]
+                keys=[(pool.get(line.item_id,line.item_id),r['batch'],*(str(v or '') for v in dates))]
             key=keys[0]
-            if raw.get('_lot') and raw['_lot']!=list(key):
+            if raw.get('_lot') and raw['_lot']!=[line.item_id,*key[1:]]:
                 raise ValueError('The batch identity changed since preview.')
-            raw['_lot']=list(key)
+            raw['_lot']=[line.item_id,*key[1:]]
             if key[3] and groups[asn]['delivery_date'] and key[3]<groups[asn]['delivery_date']:
                 raise ValueError('The batch expires before the delivery date.')
             r.update(mfg=key[2],exp=key[3])
@@ -88,11 +86,16 @@ def validate(user,groups,pending,by_id,errors,lock):
         # Use a fixed size snapshot even when many ASNs draw on the same lot.
         fingerprint=hashlib.sha256(json.dumps(list(stock[key].items())).encode()).hexdigest()
         for (name,i),q in totals.items():
-            groups[name].setdefault('_plan',[]).append(dict(line=i,lot=list(key),qty=q))
+            groups[name].setdefault('_plan',[]).append(dict(line=i,lot=[by_id[i].item_id,*key[1:]],qty=q))
             groups[name].setdefault('_available',[]).append(fingerprint)
+            if lock:
+                # This dictionary is created only during the locked server
+                # validation. Share its remaining quantities across all ASNs
+                # in this transaction. Never sign or return it to a browser.
+                groups[name]['_locked_sources'] = (stock, pool)
 
 
-def reserve(user,asn,bookings,*,plan=None):
+def reserve(user,asn,bookings,*,plan=None,locked_sources=None):
     # Legacy New imports carried intentions. Never count a live allocation twice.
     if plan is None:
         if asn.status!='Approved' or not asn.batch_instructions:
@@ -102,7 +105,7 @@ def reserve(user,asn,bookings,*,plan=None):
     instructions=plan
     if not instructions:
         return
-    stock=_sources(user,{p['lot'][0] for p in instructions},True)
+    stock,pool=locked_sources if locked_sources is not None else _sources(user,{p['lot'][0] for p in instructions},True)
     by_line={b.operations_entry_id:b for b in bookings}
     selected=defaultdict(Counter)
     for p in instructions:
@@ -110,6 +113,7 @@ def reserve(user,asn,bookings,*,plan=None):
         b=by_line.get(p['line'])
         if not b or b.item_id!=key[0] or (b.delivery_date and key[3]<str(b.delivery_date)):
             raise ValueError('Batch details changed or expired. Check the imported lines.')
+        key=(pool.get(b.item_id,b.item_id),*key[1:])
         needed=p['qty']
         for aid,available in stock[key].items():
             take=min(needed,available)

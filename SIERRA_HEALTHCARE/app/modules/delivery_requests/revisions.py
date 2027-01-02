@@ -106,7 +106,9 @@ def editor_payload(request_row):
             fulfillments.append({'item_id':str(group['item_id']),'physical_qty':str(group['quantity']),
                 'item':{'id':str(group['item_id']),'item_code':item.item_code,'nupco_code':item.nupco_code,'item_name':item.item_name},
                 'allocations':[{'allocation_id':str(a.inventory_allocation_id),'quantity':str(a.allocated_qty),'inventory_id':str(a.inventory_receipt_id),'location_id':str(a.location_id),'expiry':str(a.inventory_receipt.exp_date or ''),'mfg_date':str(a.inventory_receipt.mfg_date or ''),'batch':a.inventory_receipt.batch,
-                    'location':a.location.display_name} for a in group['allocations']]})
+                    'source_item_id':str(a.inventory_receipt.item_id),'item_id':str(a.inventory_receipt.item_id),
+                    'eligible_item_ids':[str(group['item_id'])], 'item_code':a.inventory_receipt.stock_code,
+                    'uom':"PCS" if a.inventory_receipt.item.stock_uom == "H87" else a.inventory_receipt.item.stock_uom, 'location':a.location.display_name} for a in group['allocations']]})
         lines.append({'request_line_id':str(row.delivery_request_line_id),'disposition':row.disposition,'preparation_method':row.preparation_method,'original_qty_consumed':str(row.original_qty_consumed),
             'fulfillments':fulfillments,'unable_remark':row.unable_remark, 'replacement_group_id':str(row.replacement_group_id) if row.replacement_group_id else None, 'fulfillment_owner_line_id':str(row.fulfillment_owner_line_id) if row.fulfillment_owner_line_id else None})
     # Request-changes increments the version but leaves the last proposal intact.
@@ -140,6 +142,8 @@ def editor_payload(request_row):
                             and int(mapping['physical_qty']) == int(mapping['satisfied_qty'])):
                         exact_by_line[rid] = exact_by_line.get(rid,0) + int(mapping['physical_qty'])
         if snapshot:
+            from ..items.stock_match import resolve
+            members = resolve(request_by_id[rid].item_id for rid in exact_by_line)
             for line in snapshot.lines:
                 rid = str(line.request_line_id)
                 if rid not in exact_by_line:
@@ -147,7 +151,7 @@ def editor_payload(request_row):
                 left = exact_by_line[rid]
                 selections = []
                 for allocation in line.allocations:
-                    if int(allocation.item_id) != int(request_by_id[rid].item_id):
+                    if int(allocation.item_id) not in members[request_by_id[rid].item_id]:
                         continue
                     amount = min(left,int(allocation.quantity))
                     if amount:

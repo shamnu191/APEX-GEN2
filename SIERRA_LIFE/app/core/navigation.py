@@ -580,7 +580,7 @@ def widget_destinations(user) -> tuple[dict, ...]:
     return tuple(result)
 
 def launcher_modules(user, current_endpoint: str | None = None, *, limit: int | None = None) -> tuple[dict, ...]:
-    modules = sorted(authorized_navigation(user, current_endpoint), key=lambda row: (row["launcher_order"], row["name"]))
+    modules = authorized_navigation(user, current_endpoint)
     return tuple(modules[:max(0, limit)] if limit is not None else modules)
 
 
@@ -617,15 +617,15 @@ def quick_launcher_modules(user, current_endpoint: str | None = None, *, limit: 
     No implicit main-module fallback after the user clears the list. The full
     authorized catalog remains accessible through View All Modules.
     """
+    saved = sorted(getattr(user, "quick_modules", ()) or (), key=lambda r: (int(r.position), int(r.id or 0)))
+    if not saved:
+        return tuple()
     rows = {r["key"]: r for r in authorized_quick_destinations(user, current_endpoint)}
     try:
         n = int(limit or getattr(user, "quick_module_limit", 5) or 5)
     except (TypeError, ValueError):
         n = 5
     n = max(1, min(n, max(1, len(rows)), 500))
-    saved = sorted(getattr(user, "quick_modules", ()) or (), key=lambda r: (int(r.position), int(r.id or 0)))
-    if not saved:
-        return tuple()
     result = []; seen = set()
     for pref in saved:
         key = str(pref.module_key)
@@ -645,7 +645,7 @@ def quick_launcher_modules(user, current_endpoint: str | None = None, *, limit: 
 
 def sidebar_sections(user, current_endpoint: str | None = None) -> tuple[dict, ...]:
     """Only main modules; no second-level submodule tree in the Sidebar."""
-    modules = sorted(authorized_navigation(user, current_endpoint), key=lambda r: (r["launcher_order"], r["name"]))
+    modules = authorized_navigation(user, current_endpoint)
     return ({"name": "Modules", "icon": "section", "modules": tuple(modules)},) if modules else ()
 
 

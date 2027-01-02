@@ -237,21 +237,16 @@ def item_analysis_facets(user):
     def builder(a):
         filters = _item_analysis_filter_values(a)
         if not has_operations: filters['requirement_status'] = ''
-        if request.args.get('_smart') == '1':
-            from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
-            from sqlalchemy import or_
-            stmt = select(Item.id).outerjoin(Supplier,Supplier.id==Item.supplier_id).outerjoin(ItemType,ItemType.id==Item.item_type_id).where(item_cost_visibility_predicate(user))
-            if filters.get('supplier_id'):stmt=stmt.where(Item.supplier_id==int(filters['supplier_id']))
-            if filters.get('item_type_id'):stmt=stmt.where(Item.item_type_id==int(filters['item_type_id']))
-            if filters.get('item_status') in ('ACTIVE','INACTIVE'):stmt=stmt.where(Item.is_active.is_(filters['item_status']=='ACTIVE'))
-            if filters.get('search'):
-                pattern='%'+str(filters['search'])[:200]+'%'
-                stmt=stmt.where(or_(Item.item_name.ilike(pattern),Item.item_code.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
-            return stmt
-        if not (filters.get('stock_status') or filters.get('requirement_status')):
-            from SIERRA_HEALTHCARE.app.modules.inventory.registers import analysis_id_statement
-            return analysis_id_statement(user,filters).outerjoin(Supplier,Supplier.id==Item.supplier_id).outerjoin(ItemType,ItemType.id==Item.item_type_id)
-        return item_analysis_statement(user, filters=filters, include_operations=has_operations)
+        from ..modules.inventory.product_scope import members, item_scope
+        from ..modules.inventory.registers import analysis_id_statement
+        if filters.get('stock_status') or filters.get('requirement_status'):
+            stmt = item_analysis_statement(user,filters=filters,include_operations=has_operations)
+            ids = stmt.with_only_columns(stmt.selected_columns.item_id,maintain_column_froms=True).order_by(None)
+        else:
+            ids = analysis_id_statement(user,filters)
+        return (select(Item.id).outerjoin(Supplier,Supplier.id==Item.supplier_id)
+            .outerjoin(ItemType,ItemType.id==Item.item_type_id)
+            .where(item_scope(user),Item.id.in_(members(ids))))
     defs = {'supplier_id': Facet(Item.supplier_id, Supplier.name), 'item_type_id': Facet(Item.item_type_id, ItemType.name),
         'item_status': enum('ACTIVE','INACTIVE'), 'stock_status': enum('IN_STOCK','ZERO_STOCK','AVAILABLE','UNALLOCATED')}
     if has_operations:
@@ -259,7 +254,8 @@ def item_analysis_facets(user):
     # Item Analysis retains items with zero stock. A warehouse filters its metrics,
     # not membership: retain active warehouse choices even when current stock is zero.
     defs['warehouse_id'] = Facet(query=lambda a: select(cast(Warehouse.id,String).label('value'),Warehouse.warehouse_code.label('label'))
-        .where(Warehouse.is_active.is_(True), builder(a).order_by(None).exists()))
+        .where(Warehouse.is_active.is_(True),builder(a).order_by(None).exists(),
+               Warehouse.id.in_(user.warehouse_ids) if getattr(user,'warehouse_ids',None) is not None else True))
     return render_facets(builder, defs)
 
 
@@ -407,13 +403,14 @@ def inventory_summary_facets(user):
     def builder(a):
         filters = _inventory_summary_filter_values(a)
         from ..modules.inventory.registers import summary_id_statement
-        qualified = Item.id.in_(summary_id_statement(filters)) if filters.get('qty_value') is not None else True
+        from ..modules.inventory.product_scope import members
+        qualified = Item.id.in_(members(summary_id_statement(filters))) if filters.get('qty_value') is not None else True
         for key in ('qty_metric','qty_compare','qty_value'):
             filters.pop(key,None)
         filters.pop('sort', None); filters.pop('direction', None)
         balances = operational_location_balance_subquery('facet_summary_positions',include_reservations=False)
         return select(R.id).select_from(R).join(Item, Item.id == R.item_id)\
-            .join(Supplier, Supplier.id == Item.supplier_id).join(ItemType, ItemType.id == Item.item_type_id)\
+            .outerjoin(Supplier, Supplier.id == Item.supplier_id).join(ItemType, ItemType.id == Item.item_type_id)\
             .join(balances, balances.c.receipt_id == R.id).join(Location, Location.id == balances.c.location_id)\
             .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id).where(qualified,*_inventory_summary_conditions(balances, **filters))
     return render_facets(builder, {'warehouse_id':Facet(Warehouse.id,Warehouse.warehouse_code),

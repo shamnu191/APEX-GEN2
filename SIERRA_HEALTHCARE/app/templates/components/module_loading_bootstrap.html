@@ -1,4 +1,5 @@
 {% if current_user.is_authenticated %}
+<style>html[data-hosted-loading][data-module-loading] body #apexModuleLoading:not(.is-error){display:none!important}</style>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/module_loading.css') }}?v=0164">
 <script src="{{ url_for('static', filename='js/module_loading.js') }}?v=0282" defer data-module-loader-script></script>
 <noscript><style>#apexModuleLoading{display:none!important}</style></noscript>

@@ -10,7 +10,7 @@ const ic=name=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name]||
 const root = $('apexHomeLauncher');
 const dialog = $('bentoDialog');
 const data = JSON.parse($('apexHomeData').textContent);
-const meta = JSON.parse($('apexQuickModulesState').textContent);
+const meta = window.ApexQuickModulesCache?.metadata || JSON.parse($('apexQuickModulesState').textContent);
 const hubs = new Map([...root.querySelectorAll('[data-home-hub]')].map(a=>[a.dataset.homeHub,a.href]));
 const modules = data.modules.map(m=>({...m,links:meta.catalog.filter(l=>!l.alias_for&&l.parent_key===m.key)}));
 const state = {group:'ALL',search:'',pinned:new Set(meta.pins),active:null};

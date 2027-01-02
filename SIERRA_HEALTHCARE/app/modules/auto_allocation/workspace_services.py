@@ -152,6 +152,9 @@ def _line(user, plan, line_id, *, lock=False, batches=False):
     stmt = select(PlanLine).where(PlanLine.draft_id == plan.id, PlanLine.id == rules.identity(line_id, 'Allocation line'),
         _visible_line_predicate(user)).options(selectinload(PlanLine.batches) if batches else noload(PlanLine.batches))
     if lock:stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    if batches:
+        # A preceding grid read can leave a noload collection in this session.
+        stmt = stmt.execution_options(populate_existing=True)
     row = db.session.scalar(stmt)
     if row is None:raise rules.AllocationError('Allocation line is unavailable in your current Sales scope.')
     return row
@@ -251,9 +254,10 @@ def _scope(user, config, *, excel_result=None):
             target = int(excel_result['targets'][row['operations_line_id']])
             if target > int(row['open_qty']):
                 raise legacy.ProposalChanged(f"PO {row['po_number']} / Line {row['line_number']} has less remaining quantity. Revalidate the workbook.")
-            current_item = {' '.join(str(value or '').split()).casefold() for value in (row['item_name'],row['item_code']) if value}
+            from apex_runtime.stock_keys import item_key
+            current_item = {item_key(value) for value in (row['item_name'],row['item_code']) if value}
             for original in uploaded[row['operations_line_id']]:
-                supplied_item = ' '.join(original.get('uploaded_item','').split()).casefold()
+                supplied_item = item_key(original.get('uploaded_item'))
                 if (row['po_number'] != original['po_number'] or row['line_number'] != original['line_number']
                     or supplied_item and supplied_item not in current_item
                     or original.get('uploaded_ordered_qty') is not None and original['uploaded_ordered_qty'] != row['ordered_qty']):
@@ -271,11 +275,13 @@ def stock_summary(user, value):
     result = _excel_result(user, value.get('excel_token'))[1] if config['method'] == 'excel' else None
     rows = _scope(user, config, excel_result=result)
     sources = rules.eligible_sources(queries.sources_for({row['item_id'] for row in rows}), config['rules']['min_shelf_life'], business_today())
+    from .pools import attach, pool
+    rows = attach(rows,sources)
     stock = defaultdict(int)
-    for source in sources:stock[source['item_id']] += int(source['available_qty'])
+    for source in sources:stock[pool(source)] += int(source['available_qty'])
     items, areas = {}, {}
     for row in rows:
-        entry = items.setdefault(row['item_id'], {'id':row['item_id'],'name':row['item_name'],'code':row['item_code'],'open_qty':0})
+        entry = items.setdefault(pool(row), {'id':pool(row),'name':row['item_name'],'code':row['item_code'],'open_qty':0})
         entry['open_qty'] += int(result['targets'][row['operations_line_id']] if result else row['open_qty'])
         if row['area_id']:areas[row['area_id']] = row['area']
     for entry in items.values():
@@ -371,9 +377,9 @@ def calculate(user, value, *, recalculate=False):
     # Confirmed commitments consume the original item limit exactly once.
     engine_config = deepcopy(config)
     used = defaultdict(int)
-    for row in confirmed:used[row.snapshot['item_id']] += int(row.proposed_qty)
+    for row in confirmed:used[row.snapshot.get('stock_pool_id',row.snapshot['item_id'])] += int(row.proposed_qty)
     for item, limit in list(engine_config['item_limits'].items()):engine_config['item_limits'][item] = str(max(0, int(limit) - used[item]))
-    result = rules.allocate(demand, queries.sources_for({row['item_id'] for row in demand}), engine_config,
+    result = rules.allocate(demand, queries.sources_for({row['item_id'] for row in demand} | set(used)), engine_config,
         business_today(), excel_targets=excel_result['targets'] if excel_result else None)
     if sum(len(row['batches']) for row in result['rows']) > 100000:
         raise rules.AllocationError('This allocation contains more than 100,000 batch selections. Narrow the selected demand.')
@@ -392,8 +398,8 @@ def calculate(user, value, *, recalculate=False):
             previous_item = old_totals[item]
             entry = totals_by_id.setdefault(item, {**previous_item, 'allocated_qty':'0', 'line_count':0, 'allocated_line_count':0, 'open_qty':'0'})
             entry['allocated_qty'] = str(int(entry['allocated_qty']) + quantity)
-            entry['line_count'] += sum(row.snapshot['item_id'] == item for row in confirmed)
-            entry['allocated_line_count'] += sum(row.snapshot['item_id'] == item for row in confirmed)
+            entry['line_count'] += sum(row.snapshot.get('stock_pool_id',row.snapshot['item_id']) == item for row in confirmed)
+            entry['allocated_line_count'] += sum(row.snapshot.get('stock_pool_id',row.snapshot['item_id']) == item for row in confirmed)
         for item, entry in totals_by_id.items():
             if item in old_totals:
                 entry['eligible_stock'] = old_totals[item]['eligible_stock']; entry['effective_limit'] = old_totals[item]['effective_limit']
@@ -453,7 +459,9 @@ def _canonical_bookings(ids):
     if not ids:return {}
     stmt = select(OperationsBooking).where(OperationsBooking.id.in_(ids)).options(
         selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines)
-            .joinedload(OperationsBatchAllocationLine.inventory_receipt),
+            .joinedload(OperationsBatchAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
+        selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines)
+            .joinedload(OperationsBatchAllocationLine.inventory_receipt).joinedload(InventoryReceipt.flavour),
         selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines)
             .joinedload(OperationsBatchAllocationLine.location).joinedload(Location.warehouse))
     return {row.id:row for row in db.session.scalars(stmt)}
@@ -469,7 +477,9 @@ def _canonical_batches(booking, today):
             if qty <= 0:continue
             row = {'id':str(position.id), 'allocation_line_id':str(position.id), 'allocation_id':str(position.inventory_allocation_id),
                 'allocation_group_id':str(group.id), 'allocation_reference':group.allocation_ref, 'allocation_status':group.status,
-                'inventory_id':str(position.inventory_receipt_id), 'item_id':str(group.item_id),
+                'inventory_id':str(position.inventory_receipt_id), 'item_id':str(receipt.item_id if receipt else group.item_id),
+                'eligible_item_ids':[str(group.item_id)], 'item_code':receipt.stock_code if receipt else '',
+                'source_unit':receipt.item.stock_uom if receipt else '',
                 'location_id':str(position.location_id), 'warehouse_id':str(location.warehouse_id) if location else None,
                 'warehouse':location.warehouse.warehouse_code if location and location.warehouse else '',
                 'location':location.display_name if location else '', 'batch':receipt.batch if receipt else '',
@@ -549,7 +559,7 @@ def _item_totals(user, plan, *, current=False):
     for key,entry in totals.items():
         entry['calculated_eligible_stock'] = entry['eligible_stock']
         if key in original_stock:entry['eligible_stock'] = original_stock[key]['eligible_stock']
-    item_id = PlanLine.snapshot['item_id'].astext
+    item_id = func.coalesce(PlanLine.snapshot['stock_pool_id'].astext,PlanLine.snapshot['item_id'].astext)
     stmt = select(item_id.label('item_id'), func.sum(PlanLine.proposed_qty).label('qty'),
         func.count().label('line_count'), func.sum(case((PlanLine.proposed_qty > 0, 1), else_=0)).label('allocated_count'))
     stmt = stmt.where(PlanLine.draft_id == plan.id, _visible_line_predicate(user),
@@ -559,12 +569,12 @@ def _item_totals(user, plan, *, current=False):
     for row in db.session.execute(stmt.group_by(item_id)):
         if row.item_id in totals:totals[row.item_id].update(allocated_qty=int(row.qty or 0),line_count=row.line_count,allocated_line_count=int(row.allocated_count or 0))
     live = defaultdict(int)
-    visible_items = set(db.session.scalars(select(PlanLine.snapshot['item_id'].astext)
+    visible_items = set(db.session.scalars(select(item_id)
         .where(PlanLine.draft_id == plan.id, _visible_line_predicate(user)).distinct()))
     totals = {key:value for key,value in totals.items() if key in visible_items}
     if current and totals:
         eligible = rules.eligible_sources(queries.sources_for(totals), plan.filter_context['configuration']['rules']['min_shelf_life'], business_today())
-        for row in eligible:live[row['item_id']] += int(row['available_qty'])
+        for row in eligible:live[row.get('stock_pool_id',row['item_id'])] += int(row['available_qty'])
     for key, entry in totals.items():
         qty = entry['allocated_qty']; entry['allocated_qty'] = str(qty)
         entry['remaining_stock'] = str(max(0, int(entry['eligible_stock']) - qty))
@@ -585,7 +595,10 @@ def review(user, plan_id, value=None):
         stmt = stmt.where(or_(PlanLine.booking_id.is_not(None), _pending()))
     else:stmt = stmt.where(or_(PlanLine.booking_id.is_not(None), PlanLine.snapshot['state'].astext != 'REMOVED'))
     if _truth(value.get('allocated_only')):stmt = stmt.where(PlanLine.proposed_qty > 0)
-    if value.get('item_id'):stmt = stmt.where(PlanLine.snapshot['item_id'].astext == str(rules.identity(value['item_id'], 'Item')))
+    if value.get('item_id'):
+        selected_item = str(rules.identity(value['item_id'], 'Item'))
+        stmt = stmt.where(func.coalesce(PlanLine.snapshot['stock_pool_id'].astext,
+                                        PlanLine.snapshot['item_id'].astext) == selected_item)
     term = str(value.get('q') or '').strip()[:200]
     if term:
         pattern = '%' + term.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
@@ -848,6 +861,8 @@ def confirm(user, plan_id, line_id, value):
     source_ids = sorted(int(key) for key in selected)
     receipt_ids = sorted({row.inventory_receipt_id for row in selected.values()})
     from SIERRA_HEALTHCARE.app.modules.inventory.internal_movements import lock_inventory_receipts
+    from ..items.stock_match import resolve
+    resolve([fresh['item_id']], lock=True)
     lock_inventory_receipts(receipt_ids)
     locked = list(db.session.scalars(select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.id.in_(source_ids))
         .order_by(InventoryReceiptLocation.id).with_for_update()))

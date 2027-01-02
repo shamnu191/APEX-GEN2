@@ -151,7 +151,8 @@ def _graph(user, booking_id, lock):
                  selectinload(Booking.batch_allocations).selectinload(Group.lines)
                     .joinedload(Position.location).joinedload(Location.warehouse),
                  selectinload(Booking.batch_allocations).selectinload(Group.lines)
-                    .joinedload(Position.inventory_receipt))
+                    .joinedload(Position.inventory_receipt).options(
+                       joinedload(InventoryReceipt.item),joinedload(InventoryReceipt.flavour)))
         .execution_options(populate_existing=True))
     b = db.session.scalar(stmt)
     if not b or (b.booking_header_id,b.operations_entry_id) != (hid,entry_id):
@@ -233,6 +234,8 @@ def _asn_reservations(user, b, lock):
     An ASN can have several incremental allocations. Preserve every source
     identity, including any historical issue from the same receipt position.
     """
+    from .booking_services import require_source_access
+    require_source_access(user,[b.id])
     active = b.active_batch_allocations
     if not active:
         return 0
@@ -259,7 +262,7 @@ def _asn_reservations(user, b, lock):
     for p in positions:
         src = sources.get(p.inventory_allocation_id)
         if (src is None or src.receipt_id != p.inventory_receipt_id or src.location_id != p.location_id
-                or receipts[p.inventory_receipt_id].item_id != b.item_id):
+                or p.inventory_receipt_id not in receipts):
             raise ValueError('A reserved position changed. Review the exact receipt and location.')
         if allowed is not None and p.location.warehouse_id not in allowed:
             raise PermissionError('Your access must cover every currently reserved warehouse.')
@@ -267,6 +270,8 @@ def _asn_reservations(user, b, lock):
 
 
 def _stock(user, b, lock, extra):
+    from .booking_services import require_source_access
+    require_source_access(user,[b.id])
     active = [g for g in b.batch_allocations if g.status=='ACTIVE']
     if len(active)>1 or any(g.item_id!=b.item_id for g in active):
         raise ValueError('Revise mixed or replacement stock through the original request.')
@@ -280,27 +285,18 @@ def _stock(user, b, lock, extra):
         return [],group
     if lock:
         ids=sorted(set(current)|set(extra))
-        lock_fefo_sources(None,[b.item_id],ids)
+        from ..operations_stock_holdings.queries import lock_matching_sources
+        lock_matching_sources(None,[b.item_id],ids)
         db.session.execute(select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.id.in_(ids))
                            .order_by(InventoryReceiptLocation.id).with_for_update())
     allowed = getattr(user,'warehouse_ids',None)
-    src = eligible_sources(None,[b.item_id],exclude_booking_ids=(b.id,)).where(
-        item_cost_visibility_predicate(user)).add_columns(InventoryReceipt.stock_uom.label('receipt_unit')).subquery()
+    from ..operations_stock_holdings.queries import matching_source_rows
     rows = {}
-    query = select(src).order_by(*source_order(src.c))
-    if lock:
-        query = query.where(src.c.allocation_id.in_(ids))
-    from ..items.excel_units import valid_labels
-    source_rows = db.session.execute(query).mappings().all()
-    current_unit = b.operations_entry.item.stock_uom or 'H87'
-    aliases = valid_labels({(b.item_id, r['receipt_unit'], current_unit) for r in source_rows})
+    source_rows = matching_source_rows(None,[b.item_id],exclude_booking_ids=(b.id,),actor=user,
+                                       allocation_ids=ids if lock else None)
     for record in source_rows:
         aid = int(record['allocation_id'])
-        if allowed is not None and record['warehouse_id'] not in allowed:
-            continue
-        if (((record['receipt_unit'] or current_unit) != current_unit and
-             (b.item_id, record['receipt_unit'], current_unit) not in aliases)
-                or (b.delivery_date and record['exp_date'] < b.delivery_date)):
+        if b.delivery_date and record['exp_date'] < b.delivery_date:
             continue
         old = remaining_allocation(current[aid]) if aid in current else 0
         stock = serialize_source(record)
@@ -308,6 +304,7 @@ def _stock(user, b, lock, extra):
         rows[aid] = dict(allocation_id=str(aid), inventory_id=str(record['inventory_id']),
             location_id=str(record['location_id']), warehouse_id=str(record['warehouse_id']),
             warehouse=record['warehouse_code'], location=stock['location'], batch=record['batch'],
+            source_item_id=str(record['source_item_id']),item_code=record['item_code'],uom=stock['uom'],
             mfg=stock['mfg_date'], exp=stock['exp_date'],reserved=str(old),
             available=str(max(0,capacity-old)), capacity=str(capacity))
     for aid, p in current.items():
@@ -317,6 +314,8 @@ def _stock(user, b, lock, extra):
             rows[aid] = dict(allocation_id=str(aid), inventory_id=str(p.inventory_receipt_id),
                 location_id=str(p.location_id), warehouse_id=str(p.location.warehouse_id),
                 warehouse=p.location.warehouse_code, location=p.location.display_name, batch=p.inventory_receipt.batch,
+                source_item_id=str(p.inventory_receipt.item_id),item_code=p.inventory_receipt.stock_code,
+                uom='PCS' if p.inventory_receipt.stock_uom=='H87' else p.inventory_receipt.stock_uom,
                 mfg=str(p.inventory_receipt.mfg_date or ''), exp=str(p.inventory_receipt.exp_date or ''),
                 reserved=str(remaining_allocation(p)),available='0',capacity='0')
         if (p.inventory_receipt_id, p.location_id)!=(int(rows[aid]['inventory_id']),int(rows[aid]['location_id'])):

@@ -487,6 +487,13 @@ def create_app(config_class=Config):
         from apex_runtime.aurora_home import launcher_cards
         home_cards = (launcher_cards(nav_modules, quick_modules_preference)
                       if getattr(g, "rendering_launcher", False) and quick_modules_preference else ())
+        # HTML consumers share one copy of each authorized destination.
+        # JSON endpoints still return their full public group representation.
+        if quick_modules_preference:
+            quick_modules_preference = dict(quick_modules_preference, groups=[
+                {"key": group["key"], "name": group["name"], "icon": group["icon"]}
+                for group in quick_modules_preference["groups"]
+            ])
         return {
             "app_name": workspace["workspace_name"] if current_user.is_authenticated else "APEX Gen2",
             "nav_icon": render_icon,

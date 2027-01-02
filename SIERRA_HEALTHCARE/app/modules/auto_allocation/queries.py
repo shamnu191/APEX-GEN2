@@ -69,7 +69,7 @@ def selection_statement(user, context):
     candidate_lines = apply_filters(candidates, state).cte('auto_candidate_lines').prefix_with('MATERIALIZED')
     candidate_items = (select(candidate_lines.c.item_id).distinct()
         .cte('auto_candidate_items').prefix_with('MATERIALIZED'))
-    available = available_by_item_statement(item_id_query=select(candidate_items.c.item_id)).subquery("auto_eligible_available")
+    available = available_by_item_statement(item_id_query=select(candidate_items.c.item_id), user=user).subquery("auto_eligible_available")
     stmt = (_bookable_line_base().join(candidate_lines, candidate_lines.c.line_id == OperationsOrderLine.id)
         .join(available, available.c.item_id == OperationsOrderLine.item_id))
     stmt = apply_operations_scope(stmt, user).where(
@@ -117,13 +117,34 @@ def authorized_lines(user, ids):
     return list(db.session.execute(apply_operations_scope(stmt, user)).unique().scalars())
 
 
-def source_rows(item_ids, *, maximum=None):
+def source_rows(item_ids, *, maximum=None, lock=False, user=None):
     if not item_ids:
         return []
-    stmt = _active_source_statement(today=business_today(),item_ids=sorted(set(item_ids))).add_columns(Location.warehouse_id.label("warehouse_id")).where(InventoryReceipt.item_id.in_(sorted(set(item_ids))))
+    from ..inventory.product_scope import viewer
+    from ..transfer_out.queries import product_source_scope
+    from ..items.stock_match import pairs, resolve
+    from apex_runtime.sql_cte import materialized_cte
+    keys = sorted({int(i) for i in item_ids})
+    # Aggregate authorized candidate IDs once before joining positions. The
+    # balance query receives those same IDs and never multiplies quantities.
+    candidates = pairs(keys)
+    if lock:
+        members = resolve(keys, lock=True)
+        candidates = candidates.where(candidates.selected_columns.source_id.in_(set().union(*members.values())))
+    links = candidates.subquery()
+    eligible = materialized_cte(select(links.c.source_id, func.array_agg(links.c.item_id).label("owners"))
+        .group_by(links.c.source_id).cte())
+    stmt = product_source_scope(_active_source_statement(today=business_today(),
+        item_ids=select(eligible.c.source_id)), viewer(user)).join(
+        eligible, eligible.c.source_id == InventoryReceipt.item_id).add_columns(
+        Location.warehouse_id.label("warehouse_id"), Item.stock_uom.label("source_unit"), eligible.c.owners)
     if maximum is not None:
         stmt = stmt.limit(maximum + 1)
-    rows = [dict(row) for row in db.session.execute(stmt).mappings()]
+    rows = []
+    for row in db.session.execute(stmt).mappings():
+        values = dict(row)
+        owners = [str(i) for i in sorted(values.pop('owners'))]
+        rows.append(dict(values, eligible_item_ids=owners, stock_pool_id=owners[0]))
     if maximum is not None and len(rows) > maximum:
         from .rules import AllocationError
         raise AllocationError("Too many eligible stock positions. Narrow the planning scope; no truncated plan was used.")
@@ -164,10 +185,14 @@ def stock_explanations(item_ids):
     from SIERRA_HEALTHCARE.app.modules.inventory.sfda import SFDA_CLEARED
     from SIERRA_HEALTHCARE.app.modules.locations.models import Location
     from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
-    balance = inventory_location_balance_subquery("aa_diagnostic_positions")
+    from ..items.stock_match import pairs, receipt_compatible
+    from ..inventory.product_scope import warehouse_scope, item_scope
+    from apex_runtime.sql_cte import materialized_cte
+    link = materialized_cte(pairs(sorted(set(item_ids))).cte())
+    balance = inventory_location_balance_subquery("aa_diagnostic_positions", item_ids=select(link.c.source_id))
     removed = exists(select(InventoryStockRemoval.id).where(
         InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id))
-    stmt = (select(InventoryReceipt.item_id,
+    stmt = (select(link.c.item_id,
             func.coalesce(func.sum(balance.c.remaining_qty), 0).label("physical_qty"),
             func.coalesce(func.sum(balance.c.available_qty), 0).label("canonical_available_qty"),
             func.coalesce(func.sum(balance.c.booking_allocated_qty), 0).label("booked_qty"),
@@ -183,8 +208,10 @@ def stock_explanations(item_ids):
         .outerjoin(balance, balance.c.receipt_id == InventoryReceipt.id)
         .outerjoin(Location, Location.id == balance.c.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
-        .where(InventoryReceipt.item_id.in_(sorted(set(item_ids))), ~removed)
-        .group_by(InventoryReceipt.item_id))
+        .join(link,link.c.source_id==InventoryReceipt.item_id)
+        .join(Item, Item.id == InventoryReceipt.item_id)
+        .where(~removed,warehouse_scope(), item_scope(), receipt_compatible(InventoryReceipt,Item))
+        .group_by(link.c.item_id))
     return {int(row["item_id"]): dict(row) for row in db.session.execute(stmt).mappings()}
 
 

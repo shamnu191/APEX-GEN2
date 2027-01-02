@@ -11,7 +11,7 @@
   if (!host || !node) return;
   const toggle = document.getElementById('apexTabsToggle');
   const count = document.getElementById('apexTabsCount');
-  const cfg = JSON.parse(document.getElementById('apexQuickModulesState').textContent);
+  const cfg = window.ApexQuickModulesCache?.metadata || JSON.parse(document.getElementById('apexQuickModulesState').textContent);
   const root = node.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>:host{--bg:#eff5f7;--surface:#fff;--ink:#1a364c;--muted:#758c9b;--sub:#49657a;--line:#dce7ed;--teal:#008b74;--deep:#006f5f;--violet:#7369c4;--shadow:0 12px 34px rgba(32,68,87,.06);font-family:Inter,"Segoe UI",Arial,sans-serif;color:var(--ink);font-size:13px}
 
@@ -387,7 +387,7 @@ h1,h2,h3,p{margin:0}
     if (!a || e.defaultPrevented || e.button!==0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey ||
         (a.target && a.target!=='_self') || a.getAttribute('href').startsWith('#') ||
         a.matches('[download],[data-excel-download],[data-erp-download],[data-workspace-switch]')) return;
-    if (a.closest('.aurora-brand,.aurora-launcher-item,.ref-search-option,.quick-module-shortcut,.nav-main,.apex-sidebar-child,#moduleGrid,#modulesGrid,.aurora-hub') &&
+    if (a.closest('.aurora-brand,.aurora-launcher-item,.ref-search-option,.quick-module-shortcut,.nav-main,.apex-sidebar-child,#moduleGrid,#modulesGrid,#spotGrid,#auroraPageList,.aurora-hub') &&
         api.open(a.href,true)) {
       e.preventDefault();
       e.stopImmediatePropagation();

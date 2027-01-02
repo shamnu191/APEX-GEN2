@@ -113,18 +113,24 @@ def _selection(user,payload,*,lock=False,saved=None):
     if len(anchors)>queries.MAX_BATCHES:raise ValueError('Select at most 500 batch rows per GL.')
     receipts={r.id:r for r in db.session.scalars(select(InventoryReceipt).where(InventoryReceipt.id.in_(sorted(set(anchors)))))}
     if len(receipts)!=len(set(anchors)):raise ValueError('A selected canonical batch source no longer exists.')
+    from ..items.stock_match import resolve
+    matching=resolve({r.item_id for r in lines.values()},lock=lock)
+    pools={pk:min(group) if group else pk for pk,group in matching.items()}
+    source_pools={source:pools[pk] for pk,group in matching.items() for source in group}
     planned=[];identities=set()
     saved_by_key={(r.operations_entry_id,r.anchor_receipt_id):r for r in saved.lines} if saved else {}
     for entry in raw:
         line=lines[whole(entry['po_line_id'])];total=0;seen=set()
         for batch in entry['batches']:
             anchor=receipts[whole(batch['inventory_id'])];quantity=whole(batch.get('quantity'),'Batch Quantity')
-            if anchor.item_id!=line.item_id:raise ValueError('A selected batch belongs to a different Item identity.')
-            identity=(anchor.item_id,anchor.batch,anchor.mfg_date,anchor.exp_date)
+            if anchor.item_id not in matching[line.item_id]:raise ValueError('A selected batch belongs to a different Item identity.')
+            identity=(pools[line.item_id],anchor.batch,anchor.mfg_date,anchor.exp_date)
             if identity in seen:raise ValueError('The same batch/date group appears twice for one PO line.')
-            seen.add(identity);identities.add(identity);total+=quantity
+            seen.add(identity)
+            identities.update((source,*identity[1:]) for source in matching[line.item_id])
+            total+=quantity
             old=saved_by_key.get((line.id,anchor.id))
-            if saved and (old is None or (old.item_id,old.batch,old.mfg_date,old.exp_date,old.quantity)!=(anchor.item_id,anchor.batch,anchor.mfg_date,anchor.exp_date,quantity)):
+            if saved and (old is None or (old.item_id,old.batch,old.mfg_date,old.exp_date,old.quantity)!=(line.item_id,anchor.batch,anchor.mfg_date,anchor.exp_date,quantity)):
                 raise ValueError('A saved batch identity changed. Preserve this letter and use the authorized correction/reissue workflow.')
             planned.append({'po_line_id':str(line.id),'item_id':str(line.item_id),'inventory_id':str(anchor.id),
                 'line_number':old.line_number if old else line.line_number,'item_name':old.item_name if old else line.item.item_name,
@@ -136,11 +142,14 @@ def _selection(user,payload,*,lock=False,saved=None):
         # Receipt roots and positions use the exact lock protocol used by
         # Warehouse/Transfer Out. Relocation is resolved after those locks.
         from SIERRA_HEALTHCARE.app.modules.inventory.internal_movements import lock_inventory_receipts
-        candidates=queries.source_positions([r.item_id for r in lines.values()],identities)
+        candidates=queries.source_positions(source_pools,identities,actor=user)
         lock_inventory_receipts({r['inventory_id'] for r in candidates})
-    sources=queries.source_positions([r.item_id for r in lines.values()],identities)
+    sources=queries.source_positions(source_pools,identities,actor=user)
     grouped=defaultdict(list)
-    for source in sources:grouped[(source['item_id'],source['batch'],source['mfg_date'],source['exp_date'])].append(source)
+    eligible_receipts={s['inventory_id'] for s in sources}
+    if not saved and not set(anchors).issubset(eligible_receipts):
+        raise ValueError('Select a current, accessible receipt for each batch.')
+    for source in sources:grouped[(source_pools[source['item_id']],source['batch'],source['mfg_date'],source['exp_date'])].append(source)
     used=defaultdict(int);shortages=[]
     for row in planned:
         remaining=int(row['quantity']);evidence=[];available=0
@@ -456,12 +465,17 @@ def propose(user,payload):
     ids=[whole(r.get('po_line_id'),'PO Line') for r in raw]
     if len(set(ids))!=len(ids):raise ValueError('Select each PO line once.')
     lines=queries.authorized_lines(user,ids);limits=queries.capacity(ids);po_id=whole(payload.get('po_id'),'Sales PO')
-    items=sorted({line.item_id for line in lines.values()});sources=queries.source_positions(items)
+    from ..items.stock_match import resolve
+    matching=resolve({line.item_id for line in lines.values()})
+    pools={pk:min(ids) if ids else pk for pk,ids in matching.items()}
+    source_pools={source:pools[pk] for pk,group in matching.items() for source in group}
+    sources=queries.source_positions(source_pools,actor=user)
     grouped={}
     for source in sources:
-        key=(source['item_id'],source['batch'],source['mfg_date'],source['exp_date'])
-        group=grouped.setdefault(key,{'id':str(source['inventory_id']),'batch':source['batch'],'item_id':str(source['item_id']),
-            'mfg_date':source['mfg_date'].isoformat(),'exp_date':source['exp_date'].isoformat(),'available_qty':0,'position_count':0})
+        key=(source_pools[source['item_id']],source['batch'],source['mfg_date'],source['exp_date'])
+        group=grouped.setdefault(key,{'id':str(source['inventory_id']),'batch':source['batch'],'pool':key[0],
+            'mfg_date':source['mfg_date'].isoformat(),'exp_date':source['exp_date'].isoformat(),'available_qty':0,'position_count':0,'source_codes':[]})
+        if source['item_code'] not in group['source_codes']:group['source_codes'].append(source['item_code'])
         group['id']=str(min(int(group['id']),source['inventory_id']));group['available_qty']+=int(source['available_qty']);group['position_count']+=1
     ordered=sorted(grouped.values(),key=lambda r:(r['exp_date'],r['batch'],int(r['id'])))
     used=defaultdict(int);result=[];count=0
@@ -471,10 +485,10 @@ def propose(user,payload):
         if qty>limits[line.id]:raise ValueError(f'PO line {line.line_number} exceeds current bookable quantity {limits[line.id]}.')
         remaining=qty;batches=[]
         for group in ordered:
-            if int(group['item_id'])!=line.item_id:continue
+            if group['pool']!=pools[line.item_id]:continue
             free=group['available_qty']-used[group['id']];take=min(free,remaining)
             if take:
-                batches.append({**group,'available_qty':str(group['available_qty']),'quantity':str(take),'uom':'units'})
+                batches.append({**{k:v for k,v in group.items() if k!='pool'},'item_id':str(line.item_id),'available_qty':str(group['available_qty']),'quantity':str(take),'uom':'PCS' if line.item.stock_uom=='H87' else line.item.stock_uom})
                 count+=1;used[group['id']]+=take;remaining-=take
                 if count>queries.MAX_BATCHES:raise ValueError('FEFO exceeds 500 batch rows. Narrow this GL selection.')
             if remaining==0:break

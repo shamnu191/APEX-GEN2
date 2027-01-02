@@ -390,7 +390,7 @@ def _join_authorized_stock(stmt,args,user,name):
     ids=select(OperationsOrderLine.item_id).join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id).outerjoin(Item,Item.id==OperationsOrderLine.item_id).outerjoin(POType,POType.id==OperationsOrderLine.po_type_id).outerjoin(_ACTIVE_INVOICE_TOTALS,_ACTIVE_INVOICE_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_BOOKING_TOTALS,_ACTIVE_BOOKING_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_HOLD_TOTALS,_ACTIVE_HOLD_TOTALS.c.operations_order_line_id==OperationsOrderLine.id).outerjoin(_ACTIVE_DOE_TOTALS,_ACTIVE_DOE_TOTALS.c.operations_order_line_id==OperationsOrderLine.id)
     ids=_apply_filters(ids,args)
     if user is not None:ids=apply_operations_scope(ids,user)
-    stock=available_by_item_statement(item_id_query=ids.distinct()).subquery(name)
+    stock=available_by_item_statement(user=user,item_id_query=ids.distinct()).subquery(name)
     return stmt.outerjoin(stock,stock.c.item_id==OperationsOrderLine.item_id),func.coalesce(stock.c.available_qty,0)
 
 def _stock_filter(stmt,args,stock_qty):

@@ -784,21 +784,22 @@ class DeliveryRequestOfferLine(db.Model):
 
     @property
     def fulfillment_groups(self) -> list[dict]:
-        """Physical fulfillment grouped by actual Item using existing allocation children.
+        """Keep the recorded single-product decision and all physical receipt FKs.
 
-        The InventoryReceipt FK is the canonical Item lineage. ``actual_item_id`` is
-        retained only as a legacy/single-item shortcut and is NULL for multi-item
-        proposals. No JSON relationship or duplicate replacement table is used.
+        A source can have a different master code. Reading an old response must
+        never regroup it according to today's item names.
         """
+        original = (self.actual_item_id and self.preparation_method != 'REPLACEMENT'
+                    and self.request_line and self.request_line.item_id == self.actual_item_id)
         groups: dict[int, dict] = {}
         for allocation in self.allocation_lines:
             receipt = allocation.inventory_receipt
             if receipt is None:
                 continue
-            item_id = int(receipt.item_id)
+            item_id = int(self.actual_item_id if original else receipt.item_id)
             group = groups.setdefault(item_id, {
                 "item_id": item_id,
-                "item": getattr(receipt, "item", None),
+                "item": self.request_line.item if original else getattr(receipt, "item", None),
                 "quantity": 0,
                 "allocations": [],
             })

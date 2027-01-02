@@ -9,6 +9,17 @@
   const content = document.getElementById('apexMainContent');
   if (!cfg || !overlay || !content) return;
   const html = document.documentElement;
+  const host = window.frameElement?.id?.startsWith('apexView-') && parent.ApexTabHost;
+  const prepare = (url,method,local=false) => {
+    const token=host?.depart?.(window,document,url.href,method,local);
+    if(token&&!local)html.dataset.hostedLoading='true';
+    return token;
+  };
+  const dismiss = visit => {
+    if(!visit?.hostTicket)return;
+    host?.cancel?.(window,document,visit.hostTicket);
+    delete html.dataset.hostedLoading;
+  };
   const title = document.getElementById('apexModuleLoadingTitle');
   const message = document.getElementById('apexModuleLoadingMessage');
   const retryButton = document.getElementById('apexModuleLoadingRetry');
@@ -34,7 +45,7 @@
     const height = header.getBoundingClientRect().height + (tabs?.getBoundingClientRect().height || 0);
     document.querySelector('.main-area')?.style.setProperty('--apex-module-header-height', Math.ceil(height) + 'px');
   };
-  sizeHeader();
+  if(!html.dataset.hostedLoading)sizeHeader();
   if (header && window.ResizeObserver) {
     const observer = new ResizeObserver(sizeHeader);
     observer.observe(header);
@@ -223,17 +234,16 @@
     try { const target = new URL(url, location.href); return target.origin === location.origin && ['http:', 'https:'].includes(target.protocol) ? target : null; } catch (_) {return null;}
   }
   function destinationLabel(url, node) {
-    if (node?.dataset.moduleLabel) return label(node.dataset.moduleLabel);
+    // Labels come from the permitted registry, never a link caption or a search term.
     const matches = (cfg.destinations || []).filter(row => url.pathname === row.path);
     if (matches.length) return label(matches[0].label);
     if (url.pathname === location.pathname) return cfg.label;
     const parent = (cfg.destinations || []).filter(row => row.path !== '/' && url.pathname.startsWith(row.path.replace(/\/$/, '') + '/')).sort((a, b) => b.path.length - a.path.length)[0];
     if (parent) return label(parent.label);
-    const text = node?.getAttribute('aria-label') || node?.getAttribute('title') || node?.textContent || '';
-    if (text.trim() && !/^(view|edit|next|previous|back|cancel|open|\d+)\b/i.test(text.trim())) return label(text.replace(/\s*[↗→←]\s*/g, ' '));
-    return 'ERP';
+    return 'APEX';
   }
   function endNavigation() {
+    dismiss(navigation);
     clearTimeout(navigationTimer); navigationTimer = null; navigation = null;
     delete window.APEX_PENDING_METHOD; delete window.APEX_VISIT_REPLACEMENT;
     refresh();
@@ -241,6 +251,7 @@
   function navigationError(error) {
     if (!navigation) return;
     clearTimeout(navigationTimer);
+    dismiss(navigation);
     navigation.error = error; showFailure(navigation);
   }
   function startNavigation(url, name, local = false) {
@@ -248,8 +259,10 @@
     navigation?.localTask?.cancel();
     clearTimeout(navigationTimer); hide();
     window.APEX_PENDING_METHOD = 'GET';
+    const opening = prepare(url,'GET',local);
+    if(opening)name=opening.label;
     const generation = ++serial;
-    navigation = {url: url.href, label: name, generation, error: null,
+    navigation = {url: url.href, label: name, generation, hostTicket:opening?.id, error: null,
       retry: () => { const destination = navigation?.url; if (!destination) return; startNavigation(new URL(destination), name, local); if (navigator.onLine) location.assign(destination); else navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'})); }};
     if (!navigator.onLine) {navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'})); return;}
     // Native navigation can pause JS timers while waiting for the document.
@@ -264,7 +277,8 @@
       if (navigation?.generation !== generation) return;
       // This deadline applies only to a pending safe GET document navigation.
       // It never cancels or retries a business POST.
-      window.stop(); navigation.localTask?.cancel();
+      const current=navigation;
+      current.stayPending=true; window.stop(); current.localTask?.cancel();
       navigationError(new Error('The page did not finish loading. Retry or choose another module.'));
     }, 45000);
   }
@@ -272,9 +286,10 @@
   // loader here. Its host owns the new visit and any request to stay here.
   function tabTransition(rawURL, name, stay) {
     const url = sameOrigin(rawURL);
-    if (!url || navigation || workspaceBusy() || isDownloadDestination(url)) return;
+    if (!url || navigation?.write || navigation?.stay || workspaceBusy() || isDownloadDestination(url)) return;
+    if(navigation?.url===url.href && !navigation.error)return true;
     const selected = label(name || destinationLabel(url));
-    if (!stay) return startNavigation(url, selected); // Explicit, same-frame GET reload.
+    if (!stay){startNavigation(url,selected);return true;}
     const visit = {label: selected, stay};
     navigation = visit;
     showLoading(selected, true);
@@ -299,12 +314,13 @@
   // Observe native navigations, including script replacements, refresh and
   // history traversal. The browser retains control of the request and history.
   const observe = window.navigation;
-  function submitting() {
+  function submitting(url) {
     clearTimeout(navigationTimer);
     navigation?.localTask?.cancel();
-    const visit = navigation = {label: cfg.label, write: true};
+    const opening=prepare(url,'POST');
+    const visit = navigation = {label: opening?.label||cfg.label, hostTicket:opening?.id, write: true};
     window.APEX_PENDING_METHOD = 'POST';
-    showLoading(cfg.label, true);
+    showLoading(visit.label, true);
     returnButton.hidden = true;
     message.textContent = 'Waiting for the server to confirm your submission.';
     navigationTimer = setTimeout(() => {
@@ -312,7 +328,7 @@
     }, 45000);
   }
   function cancelVisit(visit) {
-    if (navigation !== visit || visit.stay) return;
+    if (navigation !== visit || visit.stay || visit.stayPending) return;
     visit.localTask?.cancel();
     endNavigation();
   }
@@ -321,14 +337,18 @@
     if (dest && !navigation && !isDownloadDestination(dest)) startNavigation(dest, destinationLabel(dest));
   }
   observe?.addEventListener('navigate', event => {
-    if (event.defaultPrevented || event.destination.sameDocument || event.downloadRequest != null ||
+    if(event.defaultPrevented){
+      if(navigation?.url===event.destination.url && !navigation.write)cancelVisit(navigation);
+      return;
+    }
+    if (event.destination.sameDocument || event.downloadRequest != null ||
         event.hashChange || workspaceBusy() || navigation?.stay) return;
     const url = sameOrigin(event.destination.url);
     const source = event.sourceElement;
     if (!url || isDownloadDestination(url) ||
         source?.closest?.('[download],[data-module-loading="off"],[data-erp-download],[data-excel-download],[data-workspace-switch]')) return;
     const write = !!event.formData || (event.navigationType === 'reload' && cfg.method !== 'GET');
-    if (write) submitting();
+    if (write) submitting(url);
     else if (navigation?.url !== url.href || navigation.error) {
       const sameList = url.pathname === location.pathname && url.search !== location.search &&
         (source?.closest?.('form,.pagination,.pagination-row,.pager,[data-pagination]') ||
@@ -337,8 +357,11 @@
     }
     const visit = navigation;
     if (!visit) return;
-    event.signal.addEventListener('abort', () => cancelVisit(visit), {once:true});
-    queueMicrotask(() => { if (event.defaultPrevented) cancelVisit(visit); });
+    visit.signal=event.signal;
+    event.signal.addEventListener('abort', () => {
+      if(visit.signal===event.signal)cancelVisit(visit);
+    }, {once:true});
+    queueMicrotask(() => { if (event.defaultPrevented && visit.signal===event.signal) cancelVisit(visit); });
   });
   // Older browsers without a Navigation API retain ordinary click and form handling.
 
@@ -358,7 +381,7 @@
     if (!event.defaultPrevented && form instanceof HTMLFormElement && form.method === 'post' && !workspaceBusy()
         && (!form.target || form.target === '_self') && !form.matches('[data-excel-download],[data-erp-download],[data-module-loading="off"]')) {
       const action = sameOrigin(form.action);
-      if (action && !isDownloadDestination(action)) submitting();
+      if (action && !isDownloadDestination(action)) submitting(action);
       return;
     }
     if (event.defaultPrevented || !(form instanceof HTMLFormElement) || (form.method || 'get').toLowerCase() !== 'get' || form.target && form.target !== '_self' || workspaceBusy()) return;
@@ -373,11 +396,12 @@
   window.addEventListener('beforeunload', event => {
     // Keep existing dirty-form confirmations in charge. If a caller cancels
     // navigation, no loader is left over the form it just protected.
-    setTimeout(() => {if ((event.defaultPrevented || event.returnValue) && navigation) {navigation.localTask?.cancel();endNavigation();}}, 0);
+    const owner=navigation;
+    if(owner)setTimeout(() => {if ((event.defaultPrevented || event.returnValue) && owner===navigation) cancelVisit(owner);}, 0);
   });
   window.addEventListener('offline', () => {
     if (!navigation) return;
-    if (!navigation.stay && !navigation.write) window.stop();
+    if (!navigation.stay && !navigation.write) {navigation.stayPending=true;window.stop();}
     navigation.localTask?.cancel(); navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'}));
   });
   window.addEventListener('pagehide', () => {clearTimeout(navigationTimer);});
@@ -386,10 +410,16 @@
     navigation?.localTask?.cancel(); endNavigation();
   });
   retryButton.addEventListener('click', () => {const action = retry; if (action) {showLoading(navigation?.label || cfg.label, Boolean(navigation));action();}});
+  function stayHere(){
+    if(!navigation||navigation.write)return;
+    if(navigation.stay)return navigation.stay();
+    const visit=navigation;
+    window.stop();
+    if(navigation===visit){visit.localTask?.cancel();endNavigation();}
+  }
   returnButton.addEventListener('click', () => {
     if (!navigation || navigation.write) { location.assign(cfg.homeUrl); return; }
-    if (navigation.stay) return navigation.stay();
-    window.stop(); navigation?.localTask?.cancel(); endNavigation();
+    stayHere();
   });
   window.addEventListener('apex:workspace-transition-start', () => {
     suspended = true; navigation?.localTask?.cancel(); endNavigation(); hide();
@@ -399,7 +429,7 @@
     suspended = false; refresh(); for (const task of tasks.values()) if (task.group) refreshGroup(task.group);
   });
   window.addEventListener('apex:workspace-access-revoked', () => {suspended = true; hide();});
-  window.ApexModuleLoading = Object.freeze({begin, tabTransition, localCard, replacing,
+  window.ApexModuleLoading = Object.freeze({begin, tabTransition, localCard, replacing, stayHere,
     ready() {return initialComplete && !workspaceBusy() && !activeEssential().length && !navigation;},
     getState() {return {label: navigation?.label || cfg.label, phase: navigation?.error || activeEssential().some(task => task.state === 'failed') ? 'failed' : (navigation || !initialComplete || activeEssential().length) ? 'loading' : 'ready', essential: activeEssential().map(task => ({key: task.key, state: task.state})), visible: !overlay.hidden, suspended: workspaceBusy()};},
   });

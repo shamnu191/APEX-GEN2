@@ -90,7 +90,7 @@ def impact(asn,bookings,state,*,repair=False,overdue=False):
                 pending=remaining_allocation(s)
                 if pending<=0:continue
                 source=s.inventory_allocation
-                if source is None or source.receipt_id!=s.inventory_receipt_id or source.location_id!=s.location_id or s.inventory_receipt.item_id!=a.item_id:
+                if source is None or source.receipt_id!=s.inventory_receipt_id or source.location_id!=s.location_id or (b.fulfillment_mode=="REPLACEMENT" and s.inventory_receipt.item_id!=a.item_id):
                     raise ValueError('Allocation source lineage requires review before closing.')
                 sources.append({'source_id':str(s.inventory_allocation_id),'receipt_id':str(s.inventory_receipt_id),
                     'location_id':str(s.location_id),'quantity':pending,'issued_qty':int(s.issued_qty or 0)})

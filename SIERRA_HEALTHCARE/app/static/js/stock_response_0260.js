@@ -387,7 +387,7 @@
       const quantities=new Map([...editor.added].map(([key,stock])=>[key,num(stock.quantity)]));
       for(const [key,stock] of editor.picks)quantities.set(key,(quantities.get(key)||0n)+num(stock.quantity));
       const originalIds=new Set(plan.originals.map(original=>cfg.lines.find(line=>line.key===original.key)?.item_id));
-      const hasAlternative=[...editor.added.values(),...editor.picks.values()].some(stock=>!originalIds.has(stock.item_id));
+      const hasAlternative=[...editor.added.values(),...editor.picks.values()].some(stock=>!eligibleIds(stock).some(key=>originalIds.has(key)));
       const targetChanged=!!plan.replacement_item_targets&&(editor.replacementTargets.size!==plan.replacement_item_targets.length||plan.replacement_item_targets.some(row=>String(editor.replacementTargets.get(row.item_id))!==String(row.required_qty)));
       const changed=targetChanged||editor.method!==plan.method || editor.picks.size>0 || ((plan.method==='unable'||(directMode&&plan.method==='replacement'&&!cfg.additional_shipment)) && editor.reason.trim()!==plan.reason)
         || quantities.size!==plan.stocks.length || plan.stocks.some(stock=>quantities.get(currentSourceKey(stock))!==num(stock.quantity))
@@ -422,12 +422,17 @@
     return errors.length?`<div class="sr-info" role="status"><strong>Review changed selections</strong>${errors.map(error=>`<p>${esc(error)}</p>`).join('')}</div>`:'';
   }
   function originalIds() { return new Set(targetLines().map(line => line.item_id)); }
-  function isOriginal(source) { return originalIds().has(String(source.item_id)); }
+  // Only the authorized response may provide compatible PO identities.
+  // The submitted stock ID always remains the real receipt's own item.
+  const eligibleIds=source=>source.eligible_item_ids?.length ? source.eligible_item_ids : [String(source.item_id)];
+  const matchesTarget=(source,requested)=>eligibleIds(source).includes(String(requested));
+  const sharesPool=(source,pick)=>source.item_id===pick.item_id || eligibleIds(pick).some(key=>matchesTarget(source,key));
+  function isOriginal(source) { const ids=originalIds(); return eligibleIds(source).some(key=>ids.has(key)); }
   function currentSourceKey(source) { return String(source.allocation_id); }
-  function stockLabel(row) {return (row.flavour ? [row.batch, row.flavour, row.item_code].join(" · ") : row.batch) || "—";}
+  function stockLabel(row) {return [row.batch, row.flavour, row.item_code, row.uom].filter(Boolean).join(" · ") || "—";}
   function normalizeSource(source) {
     return {...source,
-      allocation_id:String(source.allocation_id), inventory_id:String(source.inventory_id), item_id:String(source.item_id),
+      eligible_item_ids:(source.eligible_item_ids||[]).map(String), allocation_id:String(source.allocation_id), inventory_id:String(source.inventory_id), item_id:String(source.item_id),
       location_id:String(source.location_id ?? ''), warehouse_id:String(source.warehouse_id ?? ''), available_qty:String(source.available_qty ?? '0'),
       warehouse:source.warehouse || source.warehouse_name || '', location:source.location || source.location_name || '',
       batch:source.batch || source.batch_no || source.batch_number || '', mfg_date:source.mfg_date || '', exp_date:source.exp_date || source.expiry || ''};
@@ -673,9 +678,9 @@
     const approved=approvedPlan();
     if(approved?.physical_required_qty){const current=sum(currentStocks().filter(stock=>stock.allocation_id!==source.allocation_id).map(stock=>stock.quantity))+num(state.added.get(currentSourceKey(source))?.quantity);limit=min(limit,max(0n,num(approved.physical_required_qty)-current));}
     if (state.method === 'original' && isOriginal(source)) {
-      const targetTotal = targetLines().filter(line => line.item_id === source.item_id).reduce((a,line) => a + stockTarget(line),0n);
-      const added = [...state.added.values()].filter(pick=>pick.item_id===source.item_id).reduce((a,pick)=>a+num(pick.quantity),0n);
-      const elsewhere = added + [...state.picks.values()].filter(pick => pick.item_id === source.item_id && pick.allocation_id !== source.allocation_id).reduce((a,pick) => a + num(pick.quantity),0n);
+      const targetTotal = targetLines().filter(line => matchesTarget(source,line.item_id)).reduce((a,line) => a + stockTarget(line),0n);
+      const added = [...state.added.values()].filter(pick=>sharesPool(source,pick)).reduce((a,pick)=>a+num(pick.quantity),0n);
+      const elsewhere = added + [...state.picks.values()].filter(pick => sharesPool(source,pick) && pick.allocation_id !== source.allocation_id).reduce((a,pick) => a + num(pick.quantity),0n);
       limit = min(limit,max(0n,targetTotal-elsewhere));
     }
     return limit;
@@ -689,8 +694,8 @@
     const approved=approvedPlan();
     if(approved?.physical_required_qty){const others=sum(currentStocks().filter(stock=>stock.allocation_id!==source.allocation_id).map(stock=>stock.quantity));limit=min(limit,max(0n,num(approved.physical_required_qty)-others));}
     if (state.method === 'original' && isOriginal(source)) {
-      const targetTotal = targetLines().filter(line=>line.item_id===source.item_id).reduce((a,line)=>a+stockTarget(line),0n);
-      const elsewhere = currentStocks().filter(pick=>pick.item_id===source.item_id && pick.allocation_id!==source.allocation_id).reduce((a,pick)=>a+num(pick.quantity),0n);
+      const targetTotal = targetLines().filter(line=>matchesTarget(source,line.item_id)).reduce((a,line)=>a+stockTarget(line),0n);
+      const elsewhere = currentStocks().filter(pick=>sharesPool(source,pick) && pick.allocation_id!==source.allocation_id).reduce((a,pick)=>a+num(pick.quantity),0n);
       limit = min(limit,max(0n,targetTotal-elsewhere));
     }
     return limit;
@@ -698,24 +703,32 @@
   function coverage() {
     const lines = targetLines(), stocks = currentStocks();
     const originalBy = new Map(lines.map(line => [line.key,0n])), coveredBy = new Map();
-    const exactByItem = new Map();
-    for (const stock of stocks) if (isOriginal(stock)) exactByItem.set(stock.item_id,(exactByItem.get(stock.item_id) || 0n) + num(stock.quantity));
+    // A position has one remaining quantity, including when two commercial
+    // lines use different codes for the same product.
+    const budget=stocks.filter(isOriginal).map(stock=>({stock,left:num(stock.quantity)}))
+      .sort((a,b)=>eligibleIds(a.stock).length-eligibleIds(b.stock).length);
     // Replacement covers the specified requirement, independent of whether its
     // physical pool contains original products, alternative products, or both.
     if (state.method === 'replacement') {
       for (const line of lines) coveredBy.set(line.key,approvedPlan()?.allow_partial?num(state.declared.get(line.key)??String(target(line))):target(line));
     } else {
       for (const line of lines) {
-        const amount = min(stockTarget(line),exactByItem.get(line.item_id) || 0n);
+        let remaining=stockTarget(line);
+        for(const entry of budget){
+          if(!remaining)break;
+          if(!entry.left||!matchesTarget(entry.stock,line.item_id))continue;
+          const take=min(remaining,entry.left);
+          remaining-=take;entry.left-=take;
+        }
+        const amount=stockTarget(line)-remaining;
         originalBy.set(line.key,amount);coveredBy.set(line.key,amount);
-        exactByItem.set(line.item_id,(exactByItem.get(line.item_id) || 0n)-amount);
       }
     }
     const alternatives = stocks.filter(stock => !isOriginal(stock) && num(stock.quantity)>0n);
     const partialReplacement=state.method==='replacement'&&approvedPlan()?.allow_partial;
     const declaredValid=!partialReplacement||lines.every(line=>{const n=integer(state.declared.get(line.key)??String(target(line)));return n!==null&&n>=0n&&n<=target(line);});
     return {stocks, originalBy, coveredBy, needsDeclaration:partialReplacement, declaredValid,
-      overflow:state.method === 'original' && [...exactByItem.values()].some(value=>value>0n),
+      overflow:state.method === 'original' && budget.some(entry=>entry.left>0n),
       actual:sum(stocks.map(stock=>stock.quantity)), covered:sum([...coveredBy.values()]),
       original:sum(stocks.filter(isOriginal).map(stock=>stock.quantity)), alternative:sum(alternatives.map(stock=>stock.quantity)),
       target:lines.reduce((total,line)=>total+target(line),0n), requested:sum(lines.map(line=>line.requested_qty))};
@@ -1023,7 +1036,7 @@
     if(approvedPlan()&&method!==approvedPlan().method){message('The approved booking method is preserved. Complete its missing stock allocation.',true);return;}
     if (!Object.hasOwn(methodNames,method) || (directMode && method==='unable') || (!cfg.allowed && !['original','unable'].includes(method))) return;
     const originals = originalIds();
-    const incompatible=currentStocks().some(pick=>method==='unable'||(method==='original'&&!originals.has(pick.item_id)));
+    const incompatible=currentStocks().some(pick=>method==='unable'||(method==='original'&&!eligibleIds(pick).some(key=>originals.has(key))));
     if(incompatible){message('The selected supply method is incompatible with stock already selected. Remove the incompatible stock explicitly, or keep the current method. Your stock selections have been preserved.',true);return;}
     if(method!==state.method&&state.picks.size&&standardPoRequest()&&(method==='replacement'||state.method==='replacement')){message('Add or remove the current batch selection before changing the supply method.',true);return;}
     const oldMethod=state.method;

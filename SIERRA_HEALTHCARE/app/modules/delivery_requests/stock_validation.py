@@ -27,10 +27,19 @@ def require_original_stock(requested_items, *, user=None):
         labels[item_id].append(str(label))
     if not quantities:
         return
-    db.session.execute(select(Item.id).where(Item.id.in_(sorted(quantities)))
-                       .order_by(Item.id).with_for_update()).all()
+    from ..items.stock_match import resolve
+    aliases = resolve(quantities, lock=True)
+    # Count once per distinct pool, keeping each PO line's labels for errors.
+    demand = defaultdict(int)
+    grouped = defaultdict(list)
+    for key, qty in quantities.items():
+        owner = min(aliases[key].intersection(quantities), default=key)
+        demand[owner] += qty
+        grouped[owner].extend(labels[key])
+    labels = grouped
+    quantities = demand
     available = {int(row.item_id): int(row.available_qty or 0)
-                 for row in db.session.execute(available_by_item_statement(quantities))}
+                 for row in db.session.execute(available_by_item_statement(list(quantities), user=user))}
     failures = []
     unavailable = False
     for item_id, required in quantities.items():

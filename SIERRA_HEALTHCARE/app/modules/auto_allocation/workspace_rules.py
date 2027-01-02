@@ -171,6 +171,8 @@ def reporting_coverage(allocated_qty, open_qty):
 
 def allocate(lines, sources, config, today, *, excel_targets=None):
     """One item/stock pool per plan; FEFO cursors never scan exhausted stock again."""
+    from .pools import attach, pool as stock_key
+    lines = attach(lines,sources)
     excluded = set(config['excluded_line_ids'])
     rows = [{**line, 'batches': [], 'allocated_qty': '0',
              'requested_qty': str((excel_targets or {}).get(line['operations_line_id'], line['open_qty'])),
@@ -179,15 +181,15 @@ def allocate(lines, sources, config, today, *, excel_targets=None):
     sources = eligible_sources(sources, config['rules']['min_shelf_life'], today)
     pools, stock, demand = defaultdict(list), defaultdict(int), defaultdict(int)
     for source in sources:
-        pools[source['item_id']].append(source)
-        stock[source['item_id']] += int(source['available_qty'])
-    for row in relevant:demand[row['item_id']] += min(int(row['open_qty']), int(row['requested_qty']))
+        pools[stock_key(source)].append(source)
+        stock[stock_key(source)] += int(source['available_qty'])
+    for row in relevant:demand[stock_key(row)] += min(int(row['open_qty']), int(row['requested_qty']))
     limits = {item: min(stock[item], qty, int(config['item_limits'].get(item, stock[item])) if config['method'] == 'choose' else qty)
               for item, qty in demand.items()}
     free = {row['allocation_id']: int(row['available_qty']) for row in sources}
     budgets = dict(limits); cursors = defaultdict(int)
     def assign(row, wanted):
-        item = row['item_id']; wanted = min(max(0, wanted), budgets.get(item, 0))
+        item = stock_key(row); wanted = min(max(0, wanted), budgets.get(item, 0))
         cursor = cursors[item]; pool = pools[item]
         by_source = {batch['allocation_id']: batch for batch in row['batches']}
         assigned = 0
@@ -215,7 +217,7 @@ def allocate(lines, sources, config, today, *, excel_targets=None):
         row.update(unfulfilled_qty=str(max(0, int(row['requested_qty']) - qty)),
             coverage_percent=reporting_coverage(qty, row['open_qty']),
             original_open_qty=row['open_qty'], batch_count=len(row['batches']))
-        item = row['item_id']; entry = totals.setdefault(item, {'id':item, 'name':row['item_name'], 'code':row['item_code'],
+        item = stock_key(row); entry = totals.setdefault(item, {'id':item, 'name':row['item_name'], 'code':row['item_code'],
             'eligible_stock':str(stock[item]), 'effective_limit':str(limits.get(item, 0)), 'allocated_qty':0,
             'line_count':0, 'allocated_line_count':0, 'open_qty':0})
         if row['state'] != 'REMOVED':

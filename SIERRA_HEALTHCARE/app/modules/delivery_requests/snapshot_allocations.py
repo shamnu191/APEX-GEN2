@@ -19,6 +19,8 @@ def attribute_snapshot_sources(offer_lines, original_sources):
             raise ValueError("Original-stock snapshot must belong to its canonical replacement group.")
         owner_rid = int(owner.delivery_request_line_id)
         grouped_sources.setdefault(owner_rid, []).append((rid, selected))
+    from ..items.stock_match import resolve
+    members = resolve(by_request[int(rid)].request_line.item_id for rid in (original_sources or {}))
     for owner_rid, contributions in grouped_sources.items():
         pool = {int(source.inventory_allocation_id): [source, amount] for source, amount in attributed[owner_rid]}
         attributed[owner_rid] = []
@@ -28,7 +30,7 @@ def attribute_snapshot_sources(offer_lines, original_sources):
                 source = pool.get(aid)
                 if source is None or not 0 < amount <= source[1]:
                     raise ValueError("Original-stock attribution exceeds the saved collective source.")
-                if int(source[0].inventory_receipt.item_id) != int(by_request[rid].request_line.item_id):
+                if int(source[0].inventory_receipt.item_id) not in members[by_request[rid].request_line.item_id]:
                     raise ValueError("Original-stock snapshot source does not match the requested item.")
                 attributed[rid].append((source[0], amount))
                 source[1] -= amount

@@ -101,7 +101,7 @@
         tr.id='bqPosition-'+row.allocation_id;
         const input=field('bqChange-'+row.allocation_id);input.placeholder='0';
         input.setAttribute('aria-label','Change '+row.batch+' · '+row.location+' · '+row.inventory_id);
-        for(const v of [row.batch,row.mfg,row.exp,row.location,number(row.available),number(row.reserved)])
+        for(const v of [[row.batch,row.item_code,row.uom].filter(Boolean).join(' · '),row.mfg,row.exp,row.location,number(row.available),number(row.reserved)])
           tr.append(make('td',v||'—'));
         tr.insertCell().append(input);
         const after=tr.insertCell();

@@ -237,7 +237,7 @@ def guarantee_letter(snapshot, line_id) -> tuple[bytes, str]:
     for batch in batches:
         for key in ('allocation_id', 'inventory_id', 'item_id', 'warehouse_id', 'location_id'):
             gl.positive_integer(batch.get(key), key.replace('_', ' ').title())
-        if str(batch['item_id']) != str(row['item_id']):
+        if str(row['item_id']) not in batch.get('eligible_item_ids', (str(batch['item_id']),)):
             raise gl.GuaranteeLetterError('An allocated batch does not match the canonical PO Line item.')
         gl.as_date(batch['mfg_date']); gl.as_date(batch['exp_date'])
     config = current_app.config

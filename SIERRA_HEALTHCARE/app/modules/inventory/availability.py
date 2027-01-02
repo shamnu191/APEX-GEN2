@@ -30,33 +30,54 @@ def stock_coverage(available, ordered_quantity, *, stock_required=True) -> Stock
     return StockCoverage(available, ordered, key, label, tone)
 
 
-def available_by_item_statement(item_ids=None, *, item_id_query=None, exclude_offer_id=None):
-    # Exactly the same expiry/SFDA/flag/reservation and source eligibility rules
-    # as the canonical Transfer Out / Delivery Request stock picker. Includes
-    # usable UNALLOCATED positions, never inbound procurement or pending receipts.
-    from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import _active_source_statement
-    from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
+def available_by_item_statement(item_ids=None, *, item_id_query=None, exclude_offer_id=None, user=None, access_criteria=None):
+    """One projected balance per requested ID, never one per PO/receipt pair."""
+    from apex_runtime.sql_cte import materialized_cte
+    from ..transfer_out.queries import _active_source_statement
+    from ..items.stock_match import pairs, receipt_compatible
+    from ..items.models import Item
+    from .models import InventoryReceipt
+    from .product_scope import item_scope, mapping, warehouse_scope
+
+    if access_criteria is None:
+        access_criteria = (warehouse_scope(user), item_scope(user))
+    scope = item_id_query
     if item_ids is not None:
-        item_ids = sorted({int(i) for i in item_ids if i is not None})
-    scoped_items=item_ids if item_ids is not None else item_id_query
-    base = _active_source_statement(today=business_today(), exclude_offer_id=exclude_offer_id,item_ids=scoped_items)
-    if item_ids is not None:
-        base = base.where(InventoryReceipt.item_id.in_(item_ids))
-    if item_id_query is not None:
-        base=base.where(InventoryReceipt.item_id.in_(item_id_query))
-    source = base.subquery('eligible_order_stock')
-    stmt = select(source.c.item_id, func.sum(source.c.available_qty).label('available_qty')).group_by(source.c.item_id)
-    if item_ids is not None:
-        stmt = stmt.where(source.c.item_id.in_(sorted({int(i) for i in item_ids if i is not None})))
-    return stmt
+        scope = sorted({int(i) for i in item_ids if i is not None})
+        if item_id_query is not None:
+            scope = select(Item.id).where(Item.id.in_(scope), Item.id.in_(item_id_query))
+    if scope is not None:
+        links = materialized_cte(pairs(scope).cte())
+        source_ids = select(links.c.source_id)
+    else:
+        # Global filters and sorts aggregate by group, avoiding a Cartesian
+        # expansion of every alias for high-cardinality catalogues.
+        links = mapping()
+        source_ids = None
+    base = _active_source_statement(today=business_today(),
+        exclude_offer_id=exclude_offer_id, item_ids=source_ids).where(
+            *access_criteria, receipt_compatible(InventoryReceipt, Item))
+    source = base.with_only_columns(base.selected_columns.item_id,
+        base.selected_columns.available_qty, maintain_column_froms=True).subquery()
+    physical = (select(source.c.item_id,func.sum(source.c.available_qty).label('available_qty'))
+        .group_by(source.c.item_id).subquery())
+    if scope is not None:
+        return (select(links.c.item_id,func.sum(physical.c.available_qty).label('available_qty'))
+            .select_from(links).join(physical,physical.c.item_id==links.c.source_id)
+            .group_by(links.c.item_id))
+    totals = (select(links.c.pool_id,func.sum(physical.c.available_qty).label('available_qty'))
+        .select_from(links).join(physical, physical.c.item_id==links.c.item_id)
+        .group_by(links.c.pool_id).subquery())
+    return select(links.c.item_id, totals.c.available_qty).join_from(
+        links, totals, links.c.pool_id == totals.c.pool_id)
 
 
-def attach_stock_availability(lines):
+def attach_stock_availability(lines, *, access_criteria=None):
     from sqlalchemy import inspect
     from sqlalchemy.orm.attributes import set_committed_value
     rows = list(lines)
     ids = {row.item_id for row in rows if row.item_id is not None}
-    quantities = {int(r.item_id): int(r.available_qty) for r in db.session.execute(available_by_item_statement(ids))} if ids else {}
+    quantities = {int(r.item_id): int(r.available_qty) for r in db.session.execute(available_by_item_statement(ids, access_criteria=access_criteria))} if ids else {}
     for row in rows:
         quantity = quantities.get(row.item_id, 0)
         state = inspect(row, raiseerr=False)

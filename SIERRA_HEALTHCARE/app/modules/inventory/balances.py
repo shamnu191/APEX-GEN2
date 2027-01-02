@@ -414,6 +414,7 @@ def current_location_balances_statement(
     *,
     include_zero: bool = False,
     operational: bool = False,
+    display: bool = False,
 ):
     ids = [int(value) for value in receipt_ids or []]
     balances = (operational_location_balance_subquery if operational else inventory_location_balance_subquery)("current_location_balances",receipt_ids=ids or None)
@@ -433,6 +434,13 @@ def current_location_balances_statement(
         .join(Location, Location.id == balances.c.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
     )
+    if display:
+        from . import product_scope as products
+        from ..items.models import Item
+        stmt = (stmt.join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
+                .join(Item, Item.id == InventoryReceipt.item_id)
+                .where(products.warehouse_scope(), products.item_scope())
+                .add_columns(products.eligible_quantity(balances).label('eligible_qty')))
     if ids:
         stmt = stmt.where(balances.c.receipt_id.in_(ids))
     if not include_zero:
@@ -463,7 +471,7 @@ def load_current_receipt_balances(receipt_ids: Iterable[int], *, operational: bo
     }
 
 
-def load_current_inventory_snapshot(receipt_ids: Iterable[int], *, operational: bool = False) -> dict[int, dict]:
+def load_current_inventory_snapshot(receipt_ids: Iterable[int], *, operational: bool = False, display: bool = False) -> dict[int, dict]:
     """Load current receipt totals and positive location balances in two set queries."""
     ids = [int(value) for value in receipt_ids]
     if not ids:
@@ -472,7 +480,7 @@ def load_current_inventory_snapshot(receipt_ids: Iterable[int], *, operational: 
         receipt_id: {**balance, "locations": []}
         for receipt_id, balance in load_current_receipt_balances(ids, operational=operational).items()
     }
-    for row in db.session.execute(current_location_balances_statement(ids, operational=operational)):
+    for row in db.session.execute(current_location_balances_statement(ids, operational=operational, display=display)):
         receipt_id = int(row.receipt_id)
         snapshot = snapshots.setdefault(
             receipt_id,
@@ -500,6 +508,18 @@ def load_current_inventory_snapshot(receipt_ids: Iterable[int], *, operational: 
             "held_stock_qty": int(row.held_stock_qty or 0),
             "direct_allocated_qty": int(row.direct_allocated_qty or 0),
             "allocated_qty": int(row.allocated_qty or 0),
-            "available_qty": int(row.available_qty or 0),
+            "available_qty": int((row.eligible_qty if display else row.available_qty) or 0),
         })
+    if display:
+        from .product_scope import viewer
+        restricted = getattr(viewer(), 'warehouse_ids', None) is not None
+        for snapshot in snapshots.values():
+            fields = ['available_qty']
+            if restricted:
+                fields.extend(('received_qty','transferred_out_qty','returned_qty','remaining_qty',
+                    'booking_allocated_qty','direct_allocated_qty','on_hold_qty','warehouse_held_qty',
+                    'held_stock_qty','allocated_qty'))
+            for field in fields:
+                key = 'received_location_qty' if field == 'received_qty' else field
+                snapshot[field] = sum(row[key] for row in snapshot['locations'])
     return snapshots

@@ -59,7 +59,7 @@
         <tr class="inventory-summary-row" data-summary-item="{{ row.item_id }}">
           <td><strong class="mono">{{ row.item_code }}</strong></td>
           <td><span class="mono">{{ row.nupco_code }}</span></td>
-          <td><strong class="inventory-summary-item-name" title="{{ row.item_name }}">{{ row.item_name }}</strong></td>
+          <td><strong class="inventory-summary-item-name" title="{{ row.item_name }}">{{ row.item_name }}</strong><small class="cell-secondary">{{ stock_unit_caption(row.stock_unit) if stock_unit_caption is defined and row.stock_unit else row.stock_unit or "" }}{% if row.shared_code %} · {{ row.shared_code }}{% endif %}</small></td>
           <td><span class="inventory-summary-supplier">{{ row.supplier_name }}</span></td>
           <td>{{ row.item_type_name }}</td>
           <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_qty|int) }}</strong></td>

@@ -249,7 +249,11 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
         original_items = {int(value["item_id"]) for value in selected_lines}
         # The standard PO item-first editor scopes the canonical balance calculation
         # before reading positions. Legacy original/private/Celiac callers are unchanged.
-        item_scope = None
+        from ..items.stock_match import resolve
+        from ..transfer_out.queries import product_source_scope
+        members = resolve(original_items) if not row.is_private else {i:{i} for i in original_items}
+        eligible = set().union(*members.values())
+        item_scope = sorted(eligible) if method == "original" else None
         if row.request_type == REQUEST_TYPE_PO_DELIVERY and method == "replacement" and not items_only and item_id in (None, ""):
             raise _error("Select a replacement item before loading its stock. Reopen the response if needed.")
         if items_only or item_id not in (None, ""):
@@ -269,8 +273,8 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
                         (Item.item_name, Item.item_code, Item.nupco_code))))
                 # The existing canonical availability service is the only source of
                 # eligibility. Group the matched items, never return their batches.
-                active = _active_source_statement(today=business_today(),
-                    exclude_offer_id=retained_offer_edit_id(row), item_ids=item_scope).subquery()
+                active = product_source_scope(_active_source_statement(today=business_today(),
+                    exclude_offer_id=retained_offer_edit_id(row), item_ids=item_scope), actor).subquery()
                 results = select(active.c.item_id, active.c.base_name.label("item_name"), active.c.base_code.label("item_code"),
                     active.c.nupco_code, func.sum(active.c.available_qty).label("available_qty"),
                     func.count().over().label("total_count")).group_by(active.c.item_id,
@@ -293,7 +297,8 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
                     for value in values], "total": total, "page": page, "pages": max(1, (total + 9) // 10)}
             item_scope = [_quantity(item_id, "Replacement Item")]
         stmt = _active_source_statement(today=business_today(), exclude_offer_id=retained_offer_edit_id(row), item_ids=item_scope).add_columns(
-            Location.warehouse_id.label("warehouse_id"))
+            Location.warehouse_id.label("warehouse_id"), Item.stock_uom.label("source_unit"))
+        stmt = product_source_scope(stmt, actor)
         if item_scope is not None:
             stmt = stmt.where(Item.id.in_(item_scope))
         stmt = stmt.where(item_cost_visibility_predicate(actor), item_cost_visibility_predicate(row.requested_by))
@@ -301,9 +306,9 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
             from .celiac import celiac_tender_item_predicate
             stmt = stmt.where(celiac_tender_item_predicate())
         if method == "original":
-            stmt = stmt.where(Item.id.in_(original_items))
+            stmt = stmt.where(Item.id.in_(eligible))
         elif method == "alternative":
-            stmt = stmt.where(Item.id.not_in(original_items))
+            stmt = stmt.where(Item.id.not_in(eligible))
         if str(search or "").strip():
             text = str(search).strip()[:180].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{text}%"
@@ -338,7 +343,9 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
         result = []
         for value in values:
             result.append({"allocation_id": str(value["allocation_id"]), "inventory_id": str(value["inventory_id"]),
-                "item_id": str(value["item_id"]), "flavour":value.get("flavour"), "item_name": value["item_name"], "item_code": value["item_code"],
+                "item_id": str(value["item_id"]), "uom": "PCS" if value["source_unit"] == "H87" else value["source_unit"],
+                "eligible_item_ids": [str(i) for i in sorted(members) if value["item_id"] in members[i]],
+                "flavour":value.get("flavour"), "item_name": value["item_name"], "item_code": value["item_code"],
                 "nupco_code": value["nupco_code"] or "", "batch": value["batch"],
                 "mfg_date": value["mfg_date"].isoformat() if value["mfg_date"] else None,
                 "exp_date": value["exp_date"].isoformat() if value["exp_date"] else None,
@@ -371,6 +378,9 @@ def _canonical_payload(payload, row, context_lines, canonical_lines, *, line_ord
         InventoryReceipt.item_id, InventoryReceipt.exp_date, InventoryReceipt.mfg_date,
     ).join(InventoryReceipt, InventoryReceipt.id == InventoryReceiptLocation.receipt_id)
         .where(InventoryReceiptLocation.id.in_(source_ids)))} if source_ids else {}
+    from ..items.stock_match import resolve
+    owners = {int(line.item_id) for line in canonical_lines}
+    members = resolve(owners) if not row.is_private else {i:{i} for i in owners}
     normalized = {"workflow": "STOCK_RESPONSE_V2", "submission_key": payload["submission_key"],
         "version": payload.get("version", 0), "workflow_cycle": payload.get("workflow_cycle", 1),
         "delivery_confirmation": payload.get("delivery_timing"), "warehouse_reply_remarks": payload.get("warehouse_reply_remarks"),
@@ -470,10 +480,11 @@ def _canonical_payload(payload, row, context_lines, canonical_lines, *, line_ord
                     if saved_selection["request_line_id"] == selected_line["line"].id:
                         saved_selection["required_stock_qty"] = required_stock_qty
         original_items = {int(value["line"].item_id) for value in selected}
-        original_products = set(products) & original_items
-        alternatives = set(products) - original_items
+        eligible = set().union(*(members[i] for i in original_items))
+        original_products = set(products) & eligible
+        alternatives = set(products) - eligible
         if method == "original" and alternatives:
-            raise _error("Original Item must use the actual requested Item IDs.", status=403)
+            raise _error("Select stock with the same product name and a compatible stock unit.", status=403)
         if method == "alternative" and original_products:
             raise _error("Alternative Item must use eligible items distinct from the selected originals.")
         if method == "mixed" and (not original_products or not alternatives):
@@ -503,15 +514,21 @@ def _canonical_payload(payload, row, context_lines, canonical_lines, *, line_ord
                     "items": [{"item_id": child["item_id"], "quantity": child["physical_qty"],
                         "allocations": child["allocations"]} for child in children]})
             continue
-        pools = {iid: [dict(value) for value in sorted(values,
-            key=lambda value: (str(sources[value["allocation_id"]].exp_date or "9999"),
-                str(sources[value["allocation_id"]].mfg_date or "9999"), int(value["allocation_id"])))]
-            for iid, values in products.items() if iid in original_items}
+        # Share a mutable FEFO queue within this plan. A physical allocation
+        # can contribute to several lines but cannot be spent twice.
+        owner_pool = {i:min(members[i] & original_items, default=i) for i in original_items}
+        target = {source:owner_pool[i] for i in original_items for source in members[i]}
+        pools = {}
+        for iid in original_products:
+            pools.setdefault(target[iid], []).extend(dict(v) for v in products[iid])
+        for values in pools.values():
+            values.sort(key=lambda v: (str(sources[v['allocation_id']].exp_date or '9999'),
+                str(sources[v['allocation_id']].mfg_date or '9999'), int(v['allocation_id'])))
         direct, covered = {}, {}
         for value in selected:
             line, limit = value["line"], value["limit"]
             allocations, remaining = [], limit
-            for source in pools.get(int(line.item_id), []):
+            for source in pools.get(owner_pool[int(line.item_id)], []):
                 take = min(remaining, source["quantity"])
                 if take:
                     allocations.append({**source, "quantity": take})

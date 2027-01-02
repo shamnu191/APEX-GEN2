@@ -38,7 +38,7 @@ def consume_booking_allocations(owner, selected, *, actor_id):
                 raise BookingValidationError('This stock is not part of the booking’s remaining allocation.')
             missing_capacity -= outstanding
             source = db.session.get(InventoryReceiptLocation, source_id)
-            extras[int(source.receipt.item_id)].append((source, outstanding))
+            extras[int(source.receipt.item_id if owner.fulfillment_mode=='REPLACEMENT' else owner.item_id)].append((source, outstanding))
     for item_id, sources in sorted(extras.items()):
         parent = OperationsBatchAllocation(allocation_ref=next_reference('OBA'),
             operations_booking_id=owner.id, operations_entry_id=owner.operations_entry_id,

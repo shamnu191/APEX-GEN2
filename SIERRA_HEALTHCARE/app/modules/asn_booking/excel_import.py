@@ -335,7 +335,7 @@ def apply_update(user, group):
              'preserved_po_line_ids':[str(booking.operations_entry_id)]})
     if group.get('_plan'):
         db.session.flush()
-        lots.reserve(user,header,[booking],plan=group['_plan'])
+        lots.reserve(user,header,[booking],plan=group['_plan'],locked_sources=group.get('_locked_sources'))
         svc.audit(user,header,'excel_allocation',{'pending_batches':header.batch_instructions},
                   {'booking_id':str(booking.id),'batches':group['_plan']})
         header.batch_instructions=None

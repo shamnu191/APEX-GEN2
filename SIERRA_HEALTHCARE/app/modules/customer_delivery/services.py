@@ -126,8 +126,8 @@ def _booking_header(user,booking_header_id,lock=False):
     if header is None:raise CustomerDeliveryError('Booking Header not found.')
     if lock:lines=list(db.session.scalars(select(OperationsBooking).where(OperationsBooking.booking_header_id==identity).order_by(OperationsBooking.id).with_for_update().execution_options(populate_existing=True)))
     item_ids={int(booking.item_id) for booking in lines}
-    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation
-    item_ids.update(db.session.scalars(select(OperationsBatchAllocation.item_id).where(OperationsBatchAllocation.operations_booking_id.in_([b.id for b in lines]),OperationsBatchAllocation.status=='ACTIVE')))
+    from ..operations.booking_services import require_source_access
+    require_source_access(user,[b.id for b in lines])
     visible=set(db.session.scalars(select(Item.id).where(Item.id.in_(item_ids),item_cost_visibility_predicate(user))))
     if visible!=item_ids:raise PermissionError('Access to every booked original and physical item is required.')
     for booking in lines:
@@ -373,7 +373,9 @@ def _stock_rows(user,context,allocation_ids=None,item_ids=None):
     stmt=_active_source_statement(today=business_today(),allocation_ids=allocation_ids,item_ids=item_ids,exclude_booking_ids=[b.id for b in context['bookings']],
         booked_holding_ids=booked_positions,
         exclude_offer_id=context['request'].offer.id if context['request'] and context['request'].is_private and context['request'].offer else None)
-    stmt=stmt.add_columns(Location.warehouse_id.label('warehouse_id'),InventoryReceipt.stock_uom.label('receipt_unit'),Item.stock_uom.label('item_unit')).where(item_cost_visibility_predicate(user))
+    stmt=stmt.add_columns(Location.warehouse_id.label('warehouse_id'),InventoryReceipt.stock_uom.label('receipt_unit'),Item.stock_uom.label('item_unit'))
+    from ..transfer_out.queries import product_source_scope
+    stmt=product_source_scope(stmt,user)
     if allocation_ids is not None:stmt=stmt.where(InventoryReceiptLocation.id.in_([])) if not allocation_ids else stmt.where(stmt.selected_columns.allocation_id.in_(allocation_ids))
     return stmt
 
@@ -382,7 +384,7 @@ def _public_stock(row):
     if 'warehouse_code' not in row:return dict(row)
     from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
     return {'allocation_id':str(row['allocation_id']),'inventory_id':str(row['inventory_id']),'item_id':str(row['item_id']),
-        'item_name':row['item_name'],'item_code':row['item_code'],'flavour':row.get('flavour'),'nupco_code':row['nupco_code'] or '',
+        'item_name':row['item_name'],'item_code':row['item_code'],'uom':'PCS' if row.get('item_unit')=='H87' else row.get('item_unit'),'flavour':row.get('flavour'),'nupco_code':row['nupco_code'] or '',
         'batch':row['batch'],'mfg_date':row['mfg_date'].isoformat() if row['mfg_date'] else None,
         'exp_date':row['exp_date'].isoformat() if row['exp_date'] else None,
         'warehouse_id':str(row['warehouse_id']) if row['warehouse_id'] else None,'warehouse':row['warehouse_code'],
@@ -602,18 +604,20 @@ def stock_data(user,payload):
     if len({r['customer_key'] for r in chosen})!=1:raise CustomerDeliveryError('One stock group must have one customer / facility.')
     method=str(payload.get('method') or '').upper()
     if method not in ('ORIGINAL','REPLACEMENT'):raise CustomerDeliveryError('Choose Original or Replacement.')
+    from ..items.stock_match import resolve
+    matches=resolve(r['item_id'] for r in chosen)
+    items=set().union(*matches.values())
+    def mapped(row):
+        return {**row,'eligible_item_ids':[str(key) for key,sources in matches.items() if int(row['item_id']) in sources]}
     if context.get('holding'):
-        values=list(context['holding']['stock_rows']);items={r['item_id'] for r in chosen};q=_norm(payload.get('q'));wid=str(payload.get('warehouse_id') or '')
+        values=[mapped(r) for r in context['holding']['stock_rows']];q=_norm(payload.get('q'));wid=str(payload.get('warehouse_id') or '')
         if method=='ORIGINAL':values=[r for r in values if int(r['item_id']) in items]
         if q:values=[r for r in values if q in _norm(' '.join(str(r.get(k,'')) for k in ('item_name','item_code','nupco_code','batch')))]
         warehouses=[{'id':identity,'label':label} for identity,label in sorted({(r['warehouse_id'],r['warehouse']) for r in values})]
         if wid:values=[r for r in values if r['warehouse_id']==wid]
         total=len(values);pages=max(1,(total+14)//15);page=min(pages,max(1,integer(payload.get('page',1),'Page')));values=values[(page-1)*15:page*15]
         return {'ok':True,'rows':values,'items':values,'total':total,'pages':pages,'page':page,'warehouses':warehouses}
-    stmt=_stock_rows(user,context,item_ids=sorted({r['item_id'] for r in chosen}) if method=='ORIGINAL' else None)
-    if method=='ORIGINAL':
-        stmt=stmt.where(Item.id.in_([r['item_id'] for r in chosen]),
-            func.coalesce(InventoryReceipt.stock_uom,Item.stock_uom,'H87')==func.coalesce(Item.stock_uom,'H87'))
+    stmt=_stock_rows(user,context,item_ids=sorted(items) if method=='ORIGINAL' else None)
     search=_text(payload.get('q'),'Search',180)
     if search:
         escaped=search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
@@ -623,7 +627,7 @@ def stock_data(user,payload):
     if payload.get('warehouse_id'):stmt=stmt.where(Location.warehouse_id==integer(payload['warehouse_id'],'Warehouse'))
     total=int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0);pages=max(1,(total+14)//15)
     page=min(pages,max(1,integer(payload.get('page',1),'Page')))
-    result=[_public_stock(r) for r in db.session.execute(stmt.order_by(InventoryReceipt.exp_date,InventoryReceipt.id,stmt.selected_columns.allocation_id).limit(15).offset((page-1)*15)).mappings()]
+    result=[mapped(_public_stock(r)) for r in db.session.execute(stmt.order_by(InventoryReceipt.exp_date,InventoryReceipt.id,stmt.selected_columns.allocation_id).limit(15).offset((page-1)*15)).mappings()]
     return {'ok':True,'rows':result,'items':result,'page':page,'pages':pages,'total':total,'warehouses':warehouses}
 
 
@@ -657,7 +661,9 @@ def _booking_plans(user,context,source_rows,*,auto_only=False,arrangements=()):
                 identity=int(allocation.inventory_allocation_id);qty=remaining_allocation(allocation);raw=stock.get(identity)
                 if not qty:continue
                 if raw is None or int(raw['available_qty'])<qty:eligible=False;continue
-                value=_public_stock(raw);value['quantity']=qty;stocks.append(value);total+=qty
+                value=_public_stock(raw);value['quantity']=qty
+                if owner.fulfillment_mode=='NORMAL':value['eligible_item_ids']=[str(owner.item_id)]
+                stocks.append(value);total+=qty
         plans.append({'key':f'booking-{owner.id}','booking_id':str(owner.id),'method':'replacement' if owner.fulfillment_mode=='REPLACEMENT' else 'original',
             'originals':originals,'stocks':stocks,'reason':owner.remarks or f'Approved booking {owner.booking_ref}',
             'allow_partial':True,'complete':eligible and total==booking_physical_outstanding(owner),'preserved':bool(stocks),
@@ -675,7 +681,11 @@ def _booking_plans(user,context,source_rows,*,auto_only=False,arrangements=()):
             stocks=[]
             for row in physical:
                 quantity=sum(int(ref['quantity']) for ref in row['allocation_references'] if int(ref['offer_line_id'])==offer_line.id)
-                if quantity:stocks.append({**row,'quantity':quantity})
+                if quantity:
+                    value={**row,'quantity':quantity}
+                    if offer_line.preparation_method!='REPLACEMENT' and not offer_line.has_actual_replacement:
+                        value['eligible_item_ids']=[str(offer_line.request_line.item_id)]
+                    stocks.append(value)
             plans.append({'key':f'private-{offer_line.id}','offer_line_id':str(offer_line.id),
                 'method':'replacement' if getattr(offer_line,'preparation_method',None)=='REPLACEMENT' or offer_line.has_actual_replacement else 'original',
                 'physical_required_qty':str(offer_physical_outstanding(offer_line)),
@@ -785,11 +795,16 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
             raise CustomerDeliveryError('A new invoice was connected to this booking. Review its current connections before confirming delivery.')
     _limit_other_booking_connections(context,rows)
     stock_ids=sorted({integer(s.get('allocation_id'),'Stock position') for group in raw_groups for s in _rows(group.get('stock'),'Physical stock')})
+    from ..items.stock_match import resolve
+    from ..transfer_out.queries import product_source_scope
+    matches=resolve({r['item_id'] for r in rows.values()},lock=lock)
     if physical_override is not None:
         from SIERRA_HEALTHCARE.app.modules.locations.display import location_display_name
         stock={}
-        positions=list(db.session.scalars(select(InventoryReceiptLocation).join(InventoryReceipt,InventoryReceipt.id==InventoryReceiptLocation.receipt_id).join(Item,Item.id==InventoryReceipt.item_id)
-            .where(InventoryReceiptLocation.id.in_(stock_ids),item_cost_visibility_predicate(user))))
+        positions=list(db.session.scalars(product_source_scope(select(InventoryReceiptLocation)
+            .join(InventoryReceipt,InventoryReceipt.id==InventoryReceiptLocation.receipt_id)
+            .join(Item,Item.id==InventoryReceipt.item_id).join(Location,Location.id==InventoryReceiptLocation.location_id)
+            .where(InventoryReceiptLocation.id.in_(stock_ids)),user)))
         for position in positions:
             receipt=position.receipt;location=position.location;item=receipt.item
             stock[position.id]={'allocation_id':str(position.id),'inventory_id':str(receipt.id),'item_id':str(item.id),'item_name':receipt.stock_name,'item_code':receipt.stock_code,'nupco_code':item.nupco_code or '',
@@ -859,16 +874,7 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         if not total_coverage:
             if not arrangement or not reason or (not context['bookings'] and not context['request'] and any(c['source']['outstanding_qty'] for c in coverage)):raise CustomerDeliveryError('Zero additional coverage requires a fully covered existing Replacement arrangement and a reason.')
         elif any(c['qty']==0 for c in coverage):raise CustomerDeliveryError('Use positive coverage for every selected source line.')
-        if method=='ORIGINAL':
-            required=defaultdict(int);actual=defaultdict(int)
-            for c in coverage:required[c['source']['item_id']]+=c['qty']
-            for p in physical:
-                position=p['stock']
-                if position.get('receipt_unit') and position['receipt_unit']!=(position.get('item_unit') or 'H87'):
-                    raise CustomerDeliveryError(f"{position['item_code']} · Incompatible receipt stock unit. Review the batch.")
-                actual[int(position['item_id'])]+=p['qty']
-            if dict(required)!=dict(actual):raise CustomerDeliveryError('Original delivery requires exact original item quantities equal to source coverage.')
-        elif not reason:raise CustomerDeliveryError('Explain the authorized Replacement delivery.')
+        if method=='REPLACEMENT' and not reason:raise CustomerDeliveryError('Explain the authorized Replacement delivery.')
         note_documents={c['source']['document_id'] for c in coverage if c['source']['kind']=='DELIVERY_NOTE'}
         if method=='REPLACEMENT' and (len(note_documents)>1 or note_documents and any(c['source']['kind']=='INVOICE' for c in coverage)):
             raise CustomerDeliveryError('Keep each Delivery Note replacement pool in its own group so its physical stock has an exact owner.')
@@ -894,6 +900,8 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         validate_booking_delivery_window(bookings=context['bookings'], request=context['request'], error_type=CustomerDeliveryError)
         _validate_booking_groups(user,context,groups)
         _validate_existing_booking_connections(context,groups,rows)
+    for group in groups:
+        if group['method']=='ORIGINAL':_split_original_stock(group,matches)
     from ..celiac_notes.fulfillment import by_value,validate as validate_note
     if by_value(context.get('request')):
         validate_note(context['request'],lock)
@@ -1023,6 +1031,9 @@ def _validate_booking_groups(user,context,groups):
         available=defaultdict(int)
         allocations=owner.allocation_lines if private else [line for parent in owner.active_batch_allocations for line in parent.lines]
         for allocation in allocations:available[int(allocation.inventory_allocation_id)]+=remaining_allocation(allocation)
+        if method=='ORIGINAL':
+            group['reserved_by_position']=available
+            group['reserved_item_id']=owner.request_line.item_id if private else owner.item_id
         missing=max(0,remaining-sum(available.values()))
         if sum(max(0,qty-available.get(aid,0)) for aid,qty in selected.items())>missing:
             raise CustomerDeliveryError('Use the booking’s actual current batch allocations. Only genuinely missing stock may be added.')
@@ -1039,6 +1050,36 @@ def _touch_notes(user,note_ids,action,before=None,after=None,reason=None):
         note=db.session.get(DeliveryNote,int(identity));old=int(note.version)
         note.version=old+1;note.updated_at=utcnow();note.updated_by=user.id
         history(note,user,action,before or {'version':old},after or {'version':note.version},reason,history_ref=reference)
+
+
+def _split_original_stock(group,matches):
+    """Allocate unique physical quantities to permanent document owners exactly once."""
+    required=defaultdict(int)
+    for entry in group['coverage']:
+        required[int(entry['source']['item_id'])]+=entry['qty']
+    reserved=group.get('reserved_by_position',{})
+    owner=group.get('reserved_item_id')
+    for entry in group['physical']:
+        source=int(entry['stock']['item_id'])
+        entry['commercial_splits']=[]
+        remaining=entry['qty']
+        # Honour only the quantity already pinned to this booking's exact
+        # position if a subsequent name change has removed its eligibility.
+        if owner in required and source not in matches.get(owner,()):
+            take=min(remaining,required[owner],reserved.get(entry['allocation_id'],0))
+            if take:
+                entry['commercial_splits'].append((owner,take))
+                remaining-=take
+                required[owner]-=take
+        for target in sorted(required,key=lambda key:(key!=source,key)):
+            if not remaining:break
+            if not required[target] or source not in matches.get(target,()):continue
+            take=min(remaining,required[target])
+            entry['commercial_splits'].append((target,take))
+            remaining-=take
+            required[target]-=take
+        if remaining:raise CustomerDeliveryError('Original stock must match the selected product, stock unit and covered quantity.')
+    if any(required.values()):raise CustomerDeliveryError('Original stock does not cover all selected source quantities.')
 
 
 def _record_delivery(user,transfer,groups,context):
@@ -1071,13 +1112,15 @@ def _record_delivery(user,transfer,groups,context):
             if group['method']=='REPLACEMENT':
                 splits.append((line.id,entry['qty'],None,next(iter(note_ids),None)))
             else:
-                remaining=entry['qty']
-                for pair in allocations[int(line.item_id)]:
-                    quantity=min(remaining,pair[1])
-                    if quantity:
-                        splits.append((line.id,quantity,pair[0].id,pair[2]))
-                        pair[1]-=quantity;remaining-=quantity
-                if remaining:raise CustomerDeliveryError('The original physical pool could not be assigned to exact source lines.')
+                if int(line.item_id)!=int(entry['stock']['item_id']):
+                    raise CustomerDeliveryError('The selected receipt item changed. Review the physical stock.')
+                for target,remaining in entry['commercial_splits']:
+                    for pair in allocations[target]:
+                        quantity=min(remaining,pair[1])
+                        if quantity:
+                            splits.append((line.id,quantity,pair[0].id,pair[2]))
+                            pair[1]-=quantity;remaining-=quantity
+                    if remaining:raise CustomerDeliveryError('The original physical pool could not be assigned to exact source lines.')
         refs=reserve_serial_references('DPH',len(splits))
         db.session.add_all(DeliveryPhysical(physical_ref=ref,shipment_id=shipment.id,
             transfer_out_line_id=lid,physical_qty=amount,original_coverage_id=cid,delivery_note_id=nid)
@@ -1282,6 +1325,8 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
         .where(DeliveryReconciliationPhysical.delivery_physical_id.in_(source_input),DeliveryReconciliationPhysical.reconciliation_id.in_(select(DeliveryReconciliation.id).where(DeliveryReconciliation.revoked_correction_id.is_(None)))).group_by(DeliveryReconciliationPhysical.delivery_physical_id))}
     from .queries import note_po_physical_used_by_ids
     po_used=note_po_physical_used_by_ids(source_input,include_excluded=bool(po_scope().physical_credits)) if target=='PO' and purpose!='CONVERSION' else {}
+    from .reconciliation import _physical_rows
+    common_sources=_physical_rows(source_input)
     sources=[];actual_items=defaultdict(int);physical_per_note_item=defaultdict(int)
     for physical in sorted(physical_rows,key=lambda r:r.id):
         row=physical_data.get(physical.id);qty=source_input[physical.id]
@@ -1296,7 +1341,8 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
             'item_id':int(row['item_id']),'transfer_out_id':int(row['transfer_out_id']),'net_qty':int(row['net_qty']),
             'item_name':transfer_line.item.item_name,'item_code':transfer_line.item.item_code,'batch':transfer_line.batch,
             'note_ref':note.note_ref,'transfer_ref':physical.shipment.transfer.transfer_ref}
-        sources.append(source);actual_items[source['item_id']]+=qty;physical_per_note_item[(note.id,source['item_id'])]+=qty
+        owner_item=common_sources[physical.id].get('_owner_item_id',source['item_id'])
+        sources.append(source);actual_items[owner_item]+=qty;physical_per_note_item[(note.id,owner_item)]+=qty
     targets=[];required_items=defaultdict(int);target_totals=defaultdict(int);note_credits={};booking_header_id=None;reuse_plan=None
     if target=='INVOICE':
         loaded={row['line_id']:row for row in source_lines.values() if row['kind']=='INVOICE'}
@@ -1350,10 +1396,14 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
             if not all(quantity<=caps.get(identity,0) for identity,quantity in target_totals.items()):continue
             if method=='ORIGINAL':
                 used_item=defaultdict(int)
-                for item_id,quantity in db.session.execute(select(TransferOutLine.item_id,func.sum(DeliveryNotePOLinkPhysical.physical_qty))
+                from ..delivery_notes.models import DeliveryNoteLine as SourceNoteLine
+                owner_item=func.coalesce(SourceNoteLine.item_id,TransferOutLine.item_id)
+                for item_id,quantity in db.session.execute(select(owner_item,func.sum(DeliveryNotePOLinkPhysical.physical_qty)).select_from(DeliveryNotePOLinkPhysical)
                     .join(DeliveryPhysical,DeliveryPhysical.id==DeliveryNotePOLinkPhysical.delivery_physical_id)
                     .join(TransferOutLine,TransferOutLine.id==DeliveryPhysical.transfer_out_line_id)
-                    .where(DeliveryNotePOLinkPhysical.link_id==link.id).group_by(TransferOutLine.item_id)):
+                    .outerjoin(DeliveryCoverage,DeliveryCoverage.id==DeliveryPhysical.original_coverage_id)
+                    .outerjoin(SourceNoteLine,SourceNoteLine.id==DeliveryCoverage.delivery_note_line_id)
+                    .where(DeliveryNotePOLinkPhysical.link_id==link.id).group_by(owner_item)):
                     used_item[int(item_id)]+=int(quantity)
                 item_caps=defaultdict(int)
                 for row in coverage_rows:
@@ -1379,8 +1429,7 @@ def prepare_reconciliation(user,payload,target='INVOICE',lock=False,purpose=None
         if any(row['invoice_line_id'] not in prior or row['outstanding_qty'] for row in targets):
             raise CustomerDeliveryError('An additional shipment must retain already fully covered invoice lines from the same arrangement.')
     elif any(row['qty']==0 for row in targets):raise CustomerDeliveryError('Use positive coverage for every normal reconciliation target.')
-    from .reconciliation import validate_targets,_physical_rows,_invoice_target
-    common_sources=_physical_rows(source_input)
+    from .reconciliation import validate_targets,_invoice_target
     if target=='INVOICE':
         common_targets=[{**_invoice_target(user,{'invoice_line_id':row['invoice_line_id']},validate_delivery=False),'covered_qty':row['qty']} for row in targets]
     else:

@@ -168,14 +168,17 @@ def _physical_rows(identities):
         transfer = shipment.transfer
         note = db.session.get(DeliveryNote, physical.delivery_note_id) if physical.delivery_note_id else None
         original = db.session.get(DeliveryCoverage, physical.original_coverage_id) if physical.original_coverage_id else None
+        owner_item_id = line.item_id
         anchor = None
         anchor_independent = bool(line.operations_booking_id or shipment.operations_booking_id or shipment.delivery_request_id)
         if line.operations_booking_id or shipment.operations_booking_id:
             booking = db.session.get(OperationsBooking, line.operations_booking_id or shipment.operations_booking_id)
             anchor = booking.operations_entry_id if booking else None
+            if booking and booking.fulfillment_mode=='NORMAL':owner_item_id=booking.item_id
         elif original is not None:
             source = (db.session.get(InvoiceLine, original.invoice_line_id) if original.invoice_line_id else
                 db.session.get(DeliveryNoteLine, original.delivery_note_line_id))
+            if source:owner_item_id=source.item_id
             if shipment.delivery_request_id or (note and note.operations_order_id):
                 anchor = source.operations_order_line_id
         if anchor is None and note and original is not None and original.delivery_note_line_id:
@@ -187,14 +190,14 @@ def _physical_rows(identities):
                 .join(DeliveryNotePOLinkCoverage,DeliveryNotePOLinkCoverage.link_id==DeliveryNotePOLink.id)
                 .join(OperationsOrderLine,OperationsOrderLine.id==DeliveryNotePOLinkCoverage.operations_order_line_id)
                 .where(DeliveryNotePOLinkPhysical.delivery_note_line_id==issued.id,DeliveryNotePOLink.planned.is_(True),
-                    DeliveryNotePOLink.method=='ORIGINAL',OperationsOrderLine.item_id==line.item_id,active_po_link())))
+                    DeliveryNotePOLink.method=='ORIGINAL',OperationsOrderLine.item_id==owner_item_id,active_po_link())))
             identities={int(row.operations_order_line_id) for row in planned}
             if len(identities)==1 and sum(int(row.planned_qty) for row in planned)>=issued.effective_qty:
                 anchor=next(iter(identities))
         anchors=[]
         if anchor is None and not note:
             anchors=list(db.session.execute(select(OperationsBooking.operations_entry_id,OperationsBooking.booked_qty).where(
-                OperationsBooking.transfer_out_id==transfer.id,OperationsBooking.fulfillment_mode=='NORMAL',OperationsBooking.item_id==line.item_id)))
+                OperationsBooking.transfer_out_id==transfer.id,OperationsBooking.fulfillment_mode=='NORMAL',OperationsBooking.item_id==owner_item_id)))
             if len(anchors)==1:anchor=int(anchors[0][0])
         result[physical.id] = {'delivery_physical_id': str(physical.id), 'physical_ref': physical.physical_ref,
             'shipment_id': str(shipment.id), 'arrangement_id': str(shipment.arrangement_id),
@@ -208,7 +211,7 @@ def _physical_rows(identities):
             'net_qty': str(record['net_qty']), 'assigned_qty': '0', 'available_qty': '0',
             'method': shipment.arrangement.method, 'customer_key': shipment.arrangement.customer_key,
             'destination': transfer.destination_name, 'anchor_operations_line_id': str(anchor) if anchor else None,
-            '_physical': physical, '_anchor': anchor, '_anchor_independent': anchor_independent, '_anchor_options':[(int(lid),int(qty)) for lid,qty in anchors] if len(anchors)>1 else [],
+            '_physical': physical, '_owner_item_id':owner_item_id, '_anchor': anchor, '_anchor_independent': anchor_independent, '_anchor_options':[(int(lid),int(qty)) for lid,qty in anchors] if len(anchors)>1 else [],
             '_original': original,'_legacy_exempt':transfer.source_type not in ('Customer Delivery','Delivery Note')}
     if len(result) != len(ids):
         raise InvoiceValidationError('A selected physical source is no longer a confirmed Transfer Out line.')
@@ -382,8 +385,8 @@ def _quantities(groups, physical):
         for identity, qty in result.get(group['connection_key'], {}).items():
             source = physical[identity]
             if source.get('_anchor'):
-                anchored[(int(source['item_id']),int(source['_anchor']))]+=qty
-            else:items[int(source['item_id'])] += qty
+                anchored[(int(source.get('_owner_item_id') or source['item_id']),int(source['_anchor']))]+=qty
+            else:items[int(source.get('_owner_item_id') or source['item_id'])] += qty
             originals[source['_physical'].original_coverage_id] += qty
         amounts = []
         requirements=[]
@@ -810,7 +813,7 @@ def validate_targets(method, sources, targets, *, customer_key=None,
     for target in targets:
         by_pair[(int(target['item_id']), target.get('operations_order_line_id'))] += int(target['covered_qty'])
     for source in sources:
-        item = int(source['item_id'])
+        item = int(source.get('_owner_item_id') or source['item_id'])
         quantity = int(source['assigned_qty'])
         anchor = source.get('_anchor') or (int(source['anchor_operations_line_id']) if source.get('anchor_operations_line_id') else None)
         if anchor:
@@ -832,7 +835,7 @@ def validate_targets(method, sources, targets, *, customer_key=None,
     for (item, line_id), quantity in by_pair.items():
         remaining[item] += quantity
     if {key: value for key, value in by_item.items() if value} != {key: value for key, value in remaining.items() if value}:
-        raise InvoiceValidationError('Original delivery requires matching actual Item IDs and exact net original coverage; a partial invoice may remain pending above that delivered quantity.')
+        raise InvoiceValidationError('Original delivery requires matching source document items and exact net original coverage; a partial invoice may remain pending above that delivered quantity.')
     if enforce_po_authority is None:
         enforce_po_authority = any(row.get('invoice_line_id') or row.get('target_key') for row in targets)
     if enforce_po_authority and note_reconciliation:

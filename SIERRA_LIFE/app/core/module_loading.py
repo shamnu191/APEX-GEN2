@@ -14,6 +14,10 @@ from werkzeug.routing import BuildError
 
 
 def module_label(endpoint: str, title: str) -> str:
+    if endpoint == "operations.order_tracking" and title == "Sales Orders":
+        return "Sales PO"
+    if endpoint == "invoices.list_invoices" and title == "Invoices":
+        return "Invoicing"
     if endpoint.startswith("factory_dispatch."):
         return "Factory Dispatch"
     if endpoint.startswith("factory.") and not title.startswith("Factory"):
@@ -29,9 +33,9 @@ def loading_context(modules, page_title: str) -> dict:
     destinations = []
     seen = set()
 
-    def add(endpoint, label, **values):
+    def add(endpoint, label, resolved=None, **values):
         try:
-            path = urlsplit(workspace_url_for(endpoint, **values)).path
+            path = urlsplit(resolved or workspace_url_for(endpoint, **values)).path
         except BuildError:
             return
         if path in seen:
@@ -40,9 +44,9 @@ def loading_context(modules, page_title: str) -> dict:
         destinations.append({"path": path, "label": module_label(endpoint, label)})
 
     for module in modules:
-        add(module["landing_endpoint"], module["name"], **module.get("landing_kwargs", {}))
+        add(module["landing_endpoint"], module["name"], module.get("landing_url"), **module.get("landing_kwargs", {}))
         for link in module.get("links", ()):
-            add(link["endpoint"], link["label"])
+            add(link["endpoint"], link["label"], link.get("url"))
     for endpoint, title in (("home.dashboard", "Home"), ("workspaces.life_home", "Home"),
                             ("auth.modules_page", "Modules"), ("auth.my_profile", "My Profile"),
                             ("table_layouts.personal_manager", "Table Customization")):

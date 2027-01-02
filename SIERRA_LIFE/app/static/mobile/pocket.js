@@ -273,7 +273,19 @@
       sections.clear();tables.clear();
     }
     const observer=new MutationObserver(records=>{
-      for(const change of records) for(const root of change.addedNodes)collect(root);
+      if(!active())return;
+      const roots=new Set();
+      for(const change of records){
+        // A new row only changes the enclosing table layout. Avoid
+        // rescanning each cell and all its descendants independently.
+        if(change.target.matches?.('tr,thead,tbody,tfoot')){
+          const table=change.target.closest('table');
+          if(table)tables.add(table);
+          continue;
+        }
+        for(const root of change.addedNodes)if(root.nodeType===1&&root.isConnected)roots.add(root);
+      }
+      for(const root of roots)if(!roots.has(root.parentElement))collect(root);
       if(!scheduled&&(sections.size||tables.size)){scheduled=true;queueMicrotask(flush)}
     });
     function refresh(){
@@ -329,10 +341,15 @@
     });
     addEventListener('apex:layout',refresh);
     addEventListener('apex:tab-activity',e=>{if(e.detail.active)refresh();else observer.disconnect()});
+    let fieldFrame=0;
     function field(){
       const node=document.activeElement;
       if(!active()||!node?.matches('input,textarea,select,[contenteditable=true]'))return;
-      requestAnimationFrame(()=>{
+      if(fieldFrame)return;
+      fieldFrame=requestAnimationFrame(()=>{
+        fieldFrame=0;
+        const node=document.activeElement;
+        if(!active()||!node?.matches('input,textarea,select,[contenteditable=true]'))return;
         const rect=node.getBoundingClientRect();
         if(rect.bottom>innerHeight-90||rect.top<68)node.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
       });

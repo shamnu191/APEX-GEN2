@@ -80,7 +80,7 @@ def _eligible(user, item='', batch='', ids=None):
         Booking.delivered_coverage_qty < Booking.booked_qty,
         Booking.operations_entry_id == Allocation.operations_entry_id,
         Allocation.consumed_transfer_out_id.is_(None),
-        Allocation.released_at.is_(None), Allocation.item_id == Receipt.item_id,
+        Allocation.released_at.is_(None), or_(Booking.fulfillment_mode == 'NORMAL', Allocation.item_id == Receipt.item_id),
         or_(Booking.fulfillment_mode == 'REPLACEMENT', Booking.item_id == Allocation.item_id),
         Position.receipt_id == Source.inventory_receipt_id,
         Position.location_id == Source.location_id,
@@ -108,7 +108,7 @@ def _eligible(user, item='', batch='', ids=None):
         .outerjoin(Position, Position.id == Source.inventory_allocation_id)
         .outerjoin(Receipt, Receipt.id == Source.inventory_receipt_id)
         .outerjoin(ItemFlavour, FLAVOUR_ON)
-        .outerjoin(Item, Item.id == Allocation.item_id)
+        .outerjoin(Item, Item.id == Receipt.item_id)
         .outerjoin(Location, Location.id == Source.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .outerjoin(InventoryStockRemoval, InventoryStockRemoval.inventory_receipt_id == Receipt.id)
@@ -133,7 +133,7 @@ def _facts(headers, batch):
         Booking.actual_fulfillment_qty, Booking.delivered_coverage_qty,
         Booking.fulfillment_owner_booking_id, Booking.fulfillment_mode, Booking.replacement_item_id,
         Original.stock_uom.label('book_unit'), Original.item_name.label('original_name'),
-        Allocation.id.label('gid'), Allocation.allocation_ref, Allocation.item_id,
+        Allocation.id.label('gid'), Allocation.allocation_ref, Receipt.item_id,
         Allocation.allocated_qty.label('group_qty'), Source.id.label('sid'),
         Source.allocated_qty, Source.issued_qty, Source.inventory_allocation_id.label('pid'),
         Source.inventory_receipt_id.label('rid'), Source.location_id, Location.warehouse_id,
@@ -148,7 +148,7 @@ def _facts(headers, batch):
         .outerjoin(Receipt, Receipt.id == Source.inventory_receipt_id)
         .outerjoin(ItemFlavour, FLAVOUR_ON)
         .outerjoin(Location, Location.id == Source.location_id)
-        .outerjoin(Item, Item.id == Allocation.item_id)
+        .outerjoin(Item, Item.id == Receipt.item_id)
         .order_by(ASN.id.desc(), Booking.id, Allocation.id, Source.id))
 
 
