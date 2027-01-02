@@ -169,6 +169,14 @@ def list_items():
         status_filter = ""
     page = request.args.get("page", 1, type=int)
     items_page = paginate(item_list_statement(q, status=status_filter, user=current_user), page=page)
+    # Keep custom labels bounded to this authorized page. No lookup per item.
+    custom_codes = {row.stock_uom for row in items_page.items if (row.stock_uom or '').startswith('CUS-')}
+    if custom_codes:
+        from flask import g
+        g._stock_custom_names = {code:code for code in custom_codes}
+        g._stock_custom_names.update(db.session.execute(unit_query(
+            "SELECT code,name FROM stock_custom_units WHERE code=ANY(:codes)"),
+            dict(codes=sorted(custom_codes))).all())
     permissions = module_permissions(current_user, "items")
     item_types = []  # Modal choices load only when the user enables editing.
     return render_template(
@@ -178,7 +186,7 @@ def list_items():
         status_filter=status_filter,
         item_permissions=permissions,
         auto_open_item=request.args.get("open_item", type=int),
-        item_types=item_types, review_fields=attributes.review,
+        item_types=item_types, review_fields=attributes.review, item_value=attributes.show,
     )
 
 
@@ -307,7 +315,9 @@ def add_item():
 @item_view_required
 def item_details(item_id: int):
     # Primary-key lookup retrieves only the requested Item, never the full table.
-    item = db.session.execute(select(Item).options(joinedload(Item.supplier), joinedload(Item.item_type_master)).where(Item.id == item_id)).scalar_one_or_none()
+    item = db.session.execute(select(Item).options(
+        joinedload(Item.supplier), joinedload(Item.item_type_master),
+        joinedload(Item.flavours)).where(Item.id == item_id)).unique().scalar_one_or_none()
     if item is None: abort(404)
     permissions = module_permissions(current_user, "items")
     return jsonify({"ok": True, "item": _item_payload(item, can_edit=permissions.edit)})
@@ -465,16 +475,19 @@ def product_image_file(image_key: str):
 @login_required
 @item_view_required
 def download_template():
-    suppliers = list(db.session.execute(
-        select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())
-    ).scalars())
-    item_types = list(db.session.execute(
-        select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc(), ItemType.id.asc())
-    ).scalars())
+    suppliers = db.session.execute(
+        select(Supplier.id, Supplier.name).where(Supplier.is_active.is_(True))
+        .order_by(Supplier.name, Supplier.id)).all()
+    item_types = db.session.execute(
+        select(ItemType.id, ItemType.code, ItemType.name).where(ItemType.is_active.is_(True))
+        .order_by(ItemType.code, ItemType.id)).all()
+    # The immutable values above are all the workbook needs. Release the
+    # database connection before building the 1,000 styled input rows.
+    db.session.rollback()
     output = item_template_bytes(
-        suppliers=[{"supplier_id": row.id, "company_name": row.name} for row in suppliers],
+        suppliers=[{"supplier_id": str(row.id), "company_name": row.name} for row in suppliers],
         item_types=[{
-            "item_type_id": row.id, "code": row.code, "name": row.name,
+            "item_type_id": str(row.id), "code": row.code, "name": row.name,
             "display": f"{row.code} — {row.name}",
         } for row in item_types],
     )
@@ -606,34 +619,30 @@ def export_items():
     def rows():
         for item in result:
             yield (
-                item.item_ref,item.item_code,item.nupco_shared_code,item.nupco_code,item.item_name,
+                item.item_code,item.nupco_shared_code,item.nupco_code,item.item_name,
                 item.item_type_master.code if item.item_type_master else item.item_type,
                 item.supplier.name if item.supplier else item.manufacturer,
-                item.pack_size, item.product_net_weight,
+                item.pack_size, attributes.excel_value(item.pallet_capacity), attributes.excel_value(item.product_net_weight),
                 excel_units.display(item.stock_uom,custom_units) if item.stock_uom else None,
-                item.barcode,item.sfda,item.shelf_life_days,item.factory_order_uom,
+                item.barcode,item.sfda,item.shelf_life_days,item.item_ref,item.factory_order_uom,
+                "Active" if item.is_active else "Inactive",None,None,None,
                 item.supplier.email if item.supplier else item.email,
-                "Active" if item.is_active else "Inactive",
-                format_business_datetime(item.created_at),format_business_datetime(item.updated_at),
-                None,None,None)
+                format_business_datetime(item.created_at),format_business_datetime(item.updated_at))
             for child in item.flavours:
-                yield (None,child.code,None,None,flavours.stock_name(item,child),
-                       *([None]*10),"Active" if child.is_active else "Inactive",
-                       None,None,item.item_ref,str(child.id),child.name)
+                yield (child.code,None,None,flavours.stock_name(item,child),
+                       *([None]*11),"Active" if child.is_active else "Inactive",
+                       item.item_ref,str(child.id),child.name,None,None,None)
     output = xlsx_response_bytes(
         [
-            "Item ID",
             "Item Code",
             "NUPCO Code", "NUPCO Trade Code", "Item Name", "Item Type","Supplier",
-            "Pack Size","Product Net Weight","Stock UOM","Barcode","SFDA","Shelf Life (days)","Factory Order UOM",
-            "Supplier Email (Current)",
-            "Status",
-            "Created Date (Asia/Riyadh)",
-            "Updated Date (Asia/Riyadh)", "Parent Item ID", "Flavour ID", "Flavour Name",
+            "Pack Size","Pallet Capacity","Product Net Weight","Stock UOM","Barcode","SFDA","Shelf Life (days)",
+            "Item ID","Factory Order UOM","Status","Parent Item ID","Flavour ID","Flavour Name",
+            "Supplier Email (Current)","Created Date (Asia/Riyadh)","Updated Date (Asia/Riyadh)",
         ],
         rows(),
         text_columns=("Item ID","Item Code","NUPCO Code","NUPCO Trade Code","Barcode","SFDA","Pack Size","Parent Item ID","Flavour ID"),
-        report_name="Items Report",
+        report_name="Items Report", column_widths={"Pallet Capacity":27,"Product Net Weight":27},
         sheet_name="Items",
         filters={"Search": q or None, "Status": status_filter.title() if status_filter else None},
     )

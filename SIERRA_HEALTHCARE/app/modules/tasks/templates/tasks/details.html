@@ -5,7 +5,7 @@
 {% block page_heading %}Task Details{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/task_assignees.css') }}?v=0117">{% endblock %}
 {% block content %}
-<div class="hero-strip"><div><span class="status-dot"></span><strong>{{ task.task_ref }}</strong><p>{{ task.title }}</p></div><a class="btn btn-ghost" href="{{ workspace_url_for('tasks.list_tasks') }}">Back to Tasks</a></div>
+<div class="hero-strip"><div><span class="status-dot"></span><strong>{{ task.task_ref }}</strong><p>{{ task.title }}</p></div><a data-list-exit class="btn btn-ghost" href="{{ workspace_url_for('tasks.list_tasks') }}">← Back to List</a></div>
 <section class="panel task-detail-card">
   <div class="task-summary-grid">
     <div class="readonly-value"><span>Task Ref</span><strong class="mono">{{ task.task_ref }}</strong></div><div class="readonly-value"><span>Status</span><strong><span class="status-badge {{ task.status|task_status_class }}">{{ task.status|task_status_label }}</span></strong></div><div class="readonly-value"><span>Priority</span><strong>{{ task.priority|title }}</strong></div><div class="readonly-value"><span>Created By</span><strong>{{ task.created_by.username }}</strong></div><div class="readonly-value task-assigned-users"><span>Assigned Users · {{ task_assignees|length }}</span>{{ assignee_labels(task_assignees) }}</div><div class="readonly-value"><span>Created</span><strong>{{ task.created_at|business_datetime }}</strong></div><div class="readonly-value"><span>Due Date</span><strong>{{ task.due_date|business_date if task.due_date else 'Not Set' }}</strong></div>

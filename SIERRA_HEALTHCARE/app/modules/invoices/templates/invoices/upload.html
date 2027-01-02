@@ -10,7 +10,7 @@
 <div id="invoiceExcelWorkspace" data-user="{{ current_user.id }}">
   <section id="invoiceExcelHeading" class="hero-strip">
     <div><span class="phase-tag">OPERATIONS · INVOICING</span><h2>Excel Upload</h2><p>Upload your invoice workbook, review the comparison, and confirm the validated import.</p></div>
-    <a id="invoiceExcelBack" class="btn btn-ghost" href="{{ url_for('invoices.list_invoices') }}">Invoicing</a>
+    <a data-list-exit id="invoiceExcelBack" class="btn btn-ghost" href="{{ url_for('invoices.list_invoices') }}">← Back to List</a>
   </section>
   <div id="invoiceExcelError" class="opening-message is-error" role="alert" hidden></div>
   <section id="invoiceExcelUploadPanel" class="panel po-import-upload">

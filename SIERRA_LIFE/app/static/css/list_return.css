@@ -1,0 +1,41 @@
+/* One Aurora action across headers, live panes, mobile and the Tasks shadow tree. */
+#apexMainContent [data-list-return]:not([hidden]), #taskStage [data-list-return]:not([hidden]), #modal [data-list-return]:not([hidden]), #folio [data-list-return]:not([hidden]) {
+  display:inline-flex!important;position:relative!important;inset:auto!important;float:none!important;
+  flex:0 0 auto!important;align-items:center!important;justify-content:center!important;
+  align-self:flex-start!important;justify-self:left!important;order:-90!important;
+  width:max-content!important;max-width:100%!important;min-width:0!important;
+  height:auto!important;min-height:44px!important;box-sizing:border-box!important;
+  margin:0 0 8px!important;padding:8px 13px!important;gap:8px!important;
+  border:1px solid color-mix(in srgb,currentColor 22%,transparent)!important;
+  background:color-mix(in srgb,#3984ce 9%,transparent)!important;color:inherit!important;
+  border-radius:11px!important;line-height:20px!important;
+  font-family:inherit!important;font-size:14px!important;font-weight:600!important;
+  text-decoration:none!important;white-space:nowrap!important;cursor:pointer;letter-spacing:normal!important;
+  transform:none!important;box-shadow:none!important;overflow:visible!important
+}
+[data-list-return]::before,[data-list-return]::after {content:none!important}
+[data-list-return]:focus-visible {outline:2px solid #3582de!important;outline-offset:2px}
+[data-list-return]:hover {text-decoration:underline!important}
+[data-list-return][hidden], #apexMainContent [data-list-return][hidden] {display:none!important}
+#apexMainContent .apex-list-heading {display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:8px;min-width:0;max-width:100%;grid-column:1/-1;order:-90}
+#apexMainContent .apex-list-heading:dir(rtl) {justify-content:flex-end}
+#apexMainContent .apex-list-heading > [data-list-return]:dir(rtl) {direction:rtl}
+#apexMainContent [data-list-return="pane"] {grid-column:1/-1}
+#apexMainContent #abrWorkspace:not(.abr-open) #abrDetail #abrBack[data-list-return],
+#apexMainContent #abrWorkspace #abrDetail:has(#abrSelected[hidden]):not([aria-busy="true"]) #abrBack[data-list-return]:not(:only-child) {display:none!important}
+#apexMainContent #abrWorkspace.abr-open #abrDetail #abrBack[data-list-return]:not([hidden]) {display:inline-flex!important}
+#apexMainContent .am-split > .am-back[data-list-return] {display:none!important}
+html[data-apex-layout="phone"] #apexMainContent .am-split.am-record > .am-back[data-list-return] {display:inline-flex!important}
+html[data-apex-layout="phone"] #apexMainContent .am-split > .am-detail > [data-list-return="pane"],
+html[data-apex-layout="phone"] #apexMainContent [data-invoice-detail-page="true"] .am-split.am-record > .am-back[data-list-return] {display:none!important}
+#apexMainContent :is(.aw-detail,.ar-detail,.iv-detail) > [data-list-return]:dir(rtl) {margin-left:0!important;margin-right:auto!important}
+#apexMainContent .internal-detail-nav:empty,#apexMainContent .ar-detail-nav:empty {display:none!important}
+
+
+#folio .pageBar:has([data-list-return]) {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+#folio .pageBar [data-list-return] {grid-column:1/-1}
+#folio .pageBar:has([data-list-return]) .pageName {border:0;padding:0}
+html[data-folio-active] #apexMainContent [data-list-return]:not([hidden]) {visibility:hidden!important}
+#taskStage[data-task-editor] #taskBackToList {display:none!important}
+#modal[open] .apex-task-return {padding:12px 16px 0}
+#apexMainContent [data-list-return="page"] {min-height:44px!important}

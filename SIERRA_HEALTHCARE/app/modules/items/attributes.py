@@ -8,7 +8,7 @@ from ...core.audit import add_audit_event
 from ..item_types.models import ItemType
 from .models import Item
 
-LABELS = {'nupco_shared_code':'NUPCO Code','pack_size':'Pack Size','product_net_weight':'Product Net Weight',
+LABELS = {'nupco_shared_code':'NUPCO Code','pack_size':'Pack Size','pallet_capacity':'Pallet Capacity','product_net_weight':'Product Net Weight',
           'barcode':'Barcode','sfda':'SFDA','shelf_life_days':'Shelf Life (days)'}
 
 
@@ -35,6 +35,36 @@ def read(data):
     return {k:data[k] for k in LABELS if k in data}
 
 
+def capacity(value):
+    """Validate before NUMERIC storage. Never quantize user input to fit."""
+    import re
+    from .services import ItemValidationError
+    raw = str(value).strip()
+    # Text cells preserve all 24 digits. Excel may encode small numbers with exponents.
+    if len(raw) <= 64 and re.fullmatch(r'[+]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[Ee][+-]?[0-9]{1,3})?', raw):
+        amount = Decimal(raw)
+        if 0 < amount < 10**15 and amount == amount.quantize(Decimal('0.000000001')):
+            return amount
+    raise ItemValidationError('Pallet Capacity must be positive with up to 15 whole and 9 decimal digits.')
+
+
+def validate_capacity(value, unit, raw):
+    from .services import ItemValidationError
+    if value is None:
+        return
+    if not unit:
+        raise ItemValidationError('Select the Stock UOM before entering Pallet Capacity.')
+    if (unit == 'H87' or not raw) and value != value.to_integral_value():
+        raise ItemValidationError('Pallet Capacity must be a whole number for PCS and other whole-unit items.')
+
+
+def excel_value(value):
+    # Excel cannot round-trip more than 15 significant digits in a numeric cell.
+    if value is not None and len(value.normalize().as_tuple().digits) > 15:
+        return show(value)
+    return value
+
+
 def normalize(data):
     from .services import ItemValidationError
     result={}
@@ -45,7 +75,9 @@ def normalize(data):
         if not value:
             result[k]=None
             continue
-        if k=='product_net_weight':
+        if k=='pallet_capacity':
+            result[k]=capacity(value)
+        elif k=='product_net_weight':
             try:
                 weight=Decimal(value)
                 if (not weight.is_finite() or weight<=0 or weight>=10**15 or weight!=weight.quantize(Decimal('0.000000001'))):
@@ -92,6 +124,8 @@ def predicate():
 
 def validate(values, kind, item=None):
     from .services import ItemValidationError
+    validate_capacity(values.get('pallet_capacity', getattr(item, 'pallet_capacity', None)),
+                      values.get('stock_uom'), bool(kind and kind.raw_material))
     labels=missing(values,bool(kind and kind.raw_material))
     if item:
         previous=review(item)

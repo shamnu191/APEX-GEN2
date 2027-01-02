@@ -51,7 +51,7 @@
 {% block content %}
 {{ choice_assets() }}
 {% if full_view %}
-<div class="operations-fullscreen-shell">
+<div class="operations-fullscreen-shell" data-list-skip>
   <div class="ops-fullscreen-topbar">
     <a id="salesViewLink" class="btn btn-secondary ops-fullscreen-control" href="{{ url_for('operations.order_tracking', **request.args.to_dict(flat=False)) }}">← Back</a>
     <div id="salesHiddenChoices"></div>

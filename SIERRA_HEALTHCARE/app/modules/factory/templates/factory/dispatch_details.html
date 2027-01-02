@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/factory_dispatch.css') }}?v=0129">
 <script src="{{ url_for('static',filename='js/factory_dispatch_details.js') }}?v=0129" defer></script>
 {% endblock %}
-{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('factory.confirmed_orders') }}">← Back to Confirmed Orders</a></nav>
+{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary" href="{{ url_for('factory.confirmed_orders') }}">← Back to List</a></nav>
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">FACTORY</span><div><h2>{{ dispatch.dispatch_ref }} · Local Dispatch</h2><p>{{ po.po_ref }} · {{ po.supplier.name }}</p></div></div><a class="btn btn-secondary" href="{{ url_for('factory_dispatch.dispatch_form',po_id=po.id,history='1') }}">Dispatch History</a></section>
 <section class="panel" id="factoryDispatchDetails" data-delete-url="{{ url_for('factory_dispatch.delete_dispatch_route',dispatch_id=dispatch.id) }}">
  <div class="panel-head"><h2>Dispatch Details</h2><span class="status-badge">{{ 'Active' if dispatch.is_active else 'Cancelled' }}</span></div>

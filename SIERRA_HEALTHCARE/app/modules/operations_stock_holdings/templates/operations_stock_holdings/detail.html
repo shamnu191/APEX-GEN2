@@ -1,6 +1,6 @@
 {% extends 'operations_stock_holdings/base.html' %}
 {% block holding_content %}
-<section class="panel osh-panel"><header class="panel-head"><div><p class="eyebrow">Operations · Stock Holding</p><h2 id="oshDetailTitle">Holding Details</h2></div><a class="btn btn-secondary" href="{{ url_for('operations_stock_holdings.list_holdings') }}">Back to Stock Holding</a></header>
+<section class="panel osh-panel"><header class="panel-head"><div><p class="eyebrow">Operations · Stock Holding</p><h2 id="oshDetailTitle">Holding Details</h2></div><a data-list-exit class="btn btn-secondary" href="{{ url_for('operations_stock_holdings.list_holdings') }}">← Back to List</a></header>
 <div id="oshDetail">Loading Holding…</div>
 <div id="oshLifecycleActions" class="osh-actions osh-section-gap"></div>
 <button id="oshReviewReconcile" type="button" class="btn btn-secondary" hidden>Review Historical Physical Return</button>

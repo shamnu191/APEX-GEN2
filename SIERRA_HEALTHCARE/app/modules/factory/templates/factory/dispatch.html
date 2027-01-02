@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/factory_dispatch.css') }}?v=0129">
 <script src="{{ url_for('static',filename='js/factory_dispatch.js') }}?v=0129" defer></script>
 {% endblock %}
-{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('factory.confirmed_orders') }}">← Back to Confirmed Orders</a></nav>
+{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary" href="{{ url_for('factory.confirmed_orders') }}">← Back to List</a></nav>
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">FACTORY</span><div><h2>{{ po.po_ref }} · Dispatch</h2><p>{{ po.supplier.name }} · Local delivery</p></div></div><a class="btn btn-secondary" href="{{ url_for('factory.confirmed_order_details',po_id=po.id) }}">View Order</a></section>
 <section class="panel" id="factoryDispatch" data-submit-url="{{ url_for('factory_dispatch.dispatch_order',po_id=po.id) }}" data-request-key="{{ request_key }}" data-state-token="{{ state_token }}">
 <div class="panel-head"><div><h2>Dispatch Confirmed Goods</h2><p>Enter the actual quantities leaving Factory. Warehouse records the goods received and updates Inventory separately.</p></div><span class="status-badge" data-current-po-status>{{ current_status.status_label }}</span></div>

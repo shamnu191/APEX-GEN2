@@ -15,8 +15,12 @@
   {% include 'components/loading_start.html' %}
   <meta name="apex-release" content="0339">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
-  <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0334" defer></script>
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0400" defer></script>
+    {% if current_user.is_authenticated %}
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/list_return.css') }}?v=0400">
+  <script src="{{ url_for('static',filename='js/list_return.js') }}?v=0400" defer></script>
+  {% endif %}
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% include 'components/quick_modules_bootstrap.html' %}
   {% include 'components/page_info_bootstrap.html' %}

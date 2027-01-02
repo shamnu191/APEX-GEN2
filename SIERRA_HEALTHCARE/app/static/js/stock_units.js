@@ -9,7 +9,9 @@
      const caption=code.startsWith('CUSTOM:')?code.slice(7)+' — Custom':label||code;
      select.add(new Option(caption,code),select.lastElementChild);
    }
-   select.value=code; panel.hidden=true;el('stockCustomPanel').hidden=true; ++seq;
+   select.value=code;
+   const unit=el('itemCapacityUnit');
+   if(unit)unit.textContent=code?' · '+(code==='H87'?'PCS':select.selectedOptions[0]?.text||label||code)+' / pallet':' · Select Stock UOM'; panel.hidden=true;el('stockCustomPanel').hidden=true; ++seq;
  }
  const reset=()=>show(chosen.value||saved||(raw.has(type?.value)?'':'H87'));
  select.restore=item=>{

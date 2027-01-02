@@ -10,7 +10,7 @@
      data-reverse-url="{{ url_for('sales_fulfillment.reverse_doe', entry_id=0) }}"
      data-penalty-url="{{ url_for('sales_fulfillment.add_penalty', order_id=line.operations_order_id) }}"
      data-correct-url="{{ url_for('sales_fulfillment.correct_penalty', penalty_id=0) }}">
-  <nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ back_url }}">← Back to Sales PO</a></nav>
+  <nav class="internal-detail-nav" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary" href="{{ back_url }}">← Back to List</a></nav>
   <section class="panel spf-heading">
     <div><p class="eyebrow">SALES PO · LINE {{ line.line_number }}</p><h1>{{ line.item.item_name if line.item else line.product_description or 'Non-stock line' }} - {{ line.item.item_code if line.item else line.item_code or '—' }}</h1><p>PO {{ line.order.external_po_number }}</p></div>
     <div class="spf-actions"><button type="button" class="btn btn-primary" id="spfRecordDoe" hidden>Record DOE</button><button type="button" class="btn btn-secondary" id="spfAddPenalty" hidden>Add Penalty</button><button type="button" class="btn btn-ghost" id="spfRefresh">Refresh History</button></div>

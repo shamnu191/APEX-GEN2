@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}{% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/guarantee_letters_0321.css') }}?v=0367">
 <section id="glWorkspace" class="wf-page gl-page" data-gl-mode="create" data-gl-base="{{ url_for('guarantee_letters.index') }}" data-actor="{{ current_user.id }}">
-  <div class="gl-heading"><div><p class="eyebrow">Warehouse · Guarantee Letter</p><h1>Create GL</h1></div><a id="glBackRegister" href="{{ url_for('guarantee_letters.index') }}" class="btn btn-secondary">GL Created</a></div>
+  <div class="gl-heading"><div><p class="eyebrow">Warehouse · Guarantee Letter</p><h1>Create GL</h1></div><a data-list-exit id="glBackRegister" href="{{ url_for('guarantee_letters.index') }}" class="btn btn-secondary">← Back to List</a></div>
   <ol class="gl-steps" id="glSteps"><li id="glStepLabel1" aria-current="step">1 · Select PO</li><li id="glStepLabel2">2 · Lines & quantities</li><li id="glStepLabel3">3 · Select batches</li><li id="glStepLabel4">4 · Review</li></ol>
   <div id="glError" class="wf-error" role="alert" hidden></div><p id="glSelectionSummary" class="gl-summary"></p>
   <section id="glStep1"><form id="glPOSearchForm" class="gl-toolbar"><label for="glPOSearch">PO Number<input id="glPOSearch" autocomplete="off" placeholder="Search Sales PO"></label><button id="glPOSearchButton" class="btn btn-secondary">Search</button></form><div id="glPOChoices" class="gl-po-choices"></div><div id="glPOPager" class="gl-pager"></div></section>

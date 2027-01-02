@@ -5,7 +5,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
-<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('procurement.purchase_orders') }}">← Back to Purchase Orders</a></nav>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary ar-back" href="{{ url_for('procurement.purchase_orders') }}">← Back to List</a></nav>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Amend PO · {{ po.po_ref }}</h2><p>Select additional items, enter Ordered Quantity and save.</p></div></div></section>
 <section class="panel" id="poAmendment" data-items-url="{{ url_for('procurement_amendments.lookup_items',po_id=po.id) }}" data-save-url="{{ url_for('procurement_amendments.save',po_id=po.id) }}" data-state-token="{{ state_token or '' }}">

@@ -3,7 +3,7 @@
 {% block page_heading %}New Purchase Orders{% endblock %}
 {% block content %}
 <div class="new-po-page" id="newPoPage" data-list-url="{{ url_for('notifications.new_purchase_orders') }}" data-page="{{ new_po_page.page }}">
-  {% if not page_navigation %}<a class="btn btn-ghost new-po-back" href="{{ url_for('notifications.list_notifications') }}">‹ Back to Notifications</a>{% endif %}
+  {% if not page_navigation %}<a data-list-exit class="btn btn-ghost new-po-back" href="{{ url_for('notifications.list_notifications') }}">← Back to List</a>{% endif %}
   <header class="panel new-po-page-heading">
     <div><span class="new-po-eyebrow">Attention Required</span><h1>New Purchase Orders Added</h1><p>Review the new purchase orders available to you.</p></div>
     <span class="new-po-total"><strong data-new-po-count>{{ new_po_page.total }}</strong><span>New POs</span></span>

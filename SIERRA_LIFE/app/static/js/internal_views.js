@@ -132,6 +132,8 @@
       forget();
     }else if(main && same(local(location.href))){
       rememberList();
+      const surface=document.getElementById('apexMainContent');
+      visit.viewport={top:surface?.scrollTop||0,window:window.scrollY,at:Date.now()};
       write(visit);mark();
     }
   });
@@ -173,7 +175,30 @@
     }
   }
   restoreDetailBack();
-  window.ApexListVisit=Object.freeze({id,path,get replacing(){return replacing;},
+  function restoreReturn(link){
+    if(!detail||!continuing||!visit.url||!link.href||link.closest('[data-ar-return-explicit=true]'))return;
+    const target=local(visit.url), original=local(link.href);
+    if(!same(target)||!same(original)||target.username||target.password)return;
+    // Explicit module scope and return anchors override remembered list state.
+    for(const name of new Set(original.searchParams.keys())){
+      target.searchParams.delete(name);
+      original.searchParams.getAll(name).forEach(v=>target.searchParams.append(name,v));
+    }
+    if(original.hash)target.hash=original.hash;
+    link.href=target.href;
+  }
+  if(main && continuing && visit.viewport && Date.now()-visit.viewport.at<1800000 &&
+     visit.url===relative(local(location.href)) && !document.querySelector('#inventory-stock-adjustment')){
+    const snapshot=visit.viewport;
+    delete visit.viewport;write(visit);
+    addEventListener('load',()=>requestAnimationFrame(()=>{
+      if(retired||replacing||window.ApexTabActivity?.active===false)return;
+      const area=document.getElementById('apexMainContent');
+      if(area&&!area.scrollTop&&snapshot.top)area.scrollTop=snapshot.top;
+      if(!window.scrollY&&snapshot.window)window.scrollTo(0,snapshot.window);
+    }),{once:true});
+  }
+  window.ApexListVisit=Object.freeze({id,path,restoreReturn,get replacing(){return replacing;},
     get current(){return !retired && !replacing;},get continuing(){return continuing;}});
 })();
 
@@ -200,7 +225,7 @@
     for(const [id,label] of Object.entries(recordDialogs)){
       const modal=document.getElementById(id),header=modal?.querySelector('.erp-modal-header,.apex-drawer-head'),close=header?.querySelector('.modal-close-button');
       if(!close||header.querySelector('.ar-modal-back'))continue;
-      const back=document.createElement('button');back.type='button';back.className='btn btn-secondary ar-modal-back';back.textContent='← Back to '+label;back.onclick=()=>close.click();header.prepend(back);
+      const back=document.createElement('button');back.type='button';back.className='btn btn-secondary ar-modal-back';back.textContent='← Back to '+label;back.onclick=()=>close.click();header.prepend(back);window.ApexListReturn?.decorate(back,'dialog',id+'BackToList');
     }
     document.addEventListener('click',event=>{const link=event.target.closest('a[href^="#"]');if(!link)return;const id=link.getAttribute('href').slice(1);if(!id)return;const target=document.getElementById(id);if(target?.matches('details'))target.open=true;});
     const observer=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes){if(node.nodeType!==1)continue;if(node.matches('table')&&node.closest(modalRoot))prepareTable(node);scan(node);}});

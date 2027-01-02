@@ -4,10 +4,10 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
-<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('shortage_reports.list_reports') }}">← Back to Shortage Report</a></nav>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary ar-back" href="{{ url_for('shortage_reports.list_reports') }}">← Back to List</a></nav>
 
 <section class="panel form-panel shortage-report-detail">
-  <div class="panel-head"><div><p class="eyebrow">Warehouse · Read-only shortage history</p><h2>{{ shortage.shortage_ref }}</h2><p>Physical receiving shortage. No stock adjustment or Procurement reorder action is available from this page.</p></div><a class="btn btn-ghost" href="{{ url_for('shortage_reports.list_reports') }}">Back</a></div>
+  <div class="panel-head"><div><p class="eyebrow">Warehouse · Read-only shortage history</p><h2>{{ shortage.shortage_ref }}</h2><p>Physical receiving shortage. No stock adjustment or Procurement reorder action is available from this page.</p></div></div>
   <div class="readonly-summary-grid">
     <div class="readonly-value"><span>Shortage Reference</span><strong class="mono">{{ shortage.shortage_ref }}</strong></div>
     <div class="readonly-value"><span>Source</span><strong>{{ 'Sierra Life Shipment' if shortage.incoming_batch_id else 'Purchase' if shortage.source_type=='PURCHASE' else 'Direct' }}</strong></div>

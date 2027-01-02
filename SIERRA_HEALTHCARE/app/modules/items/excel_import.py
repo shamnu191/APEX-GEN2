@@ -26,7 +26,7 @@ from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.suppliers.services import supplier_identity_key
 from . import excel_units as units, attributes
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 from .models import Item, ItemFlavour
 from . import flavours
 from .services import (ImportPreview, ImportRow, ItemValidationError, _cell_text, _factory_unit,
@@ -102,7 +102,10 @@ def read_workbook(path, *, meaning=None):
                     (set(('_SUPPLIERS','_ITEM_TYPES')).issubset(wb.sheetnames) and
                      labels[:5]==['item code','nupco code','item name','supplier','item type']) or
                     (labels[:4]==['item id','item code','nupco code','item name'] and _READ_ONLY.issubset(labels))))
-                modern = str(wb.properties.identifier or '').startswith('APEX-ITEMS-0373')
+                modern = str(wb.properties.identifier or '').startswith(('APEX-ITEMS-0373','APEX-ITEMS-0400'))
+                if lone and 'pallet capacity' in labels and not legacy:
+                    modern = True
+                    meaning = 'shared'
                 ambiguous = lone and not legacy and not modern and meaning not in ('shared','trade')
                 columns = {}
                 for pos, label in enumerate(labels):
@@ -162,9 +165,9 @@ def _load_items(rows, lock):
     ordered = sorted(ids)
     items = {}
     for start in range(0, len(ordered), 6000):
-        stmt = select(Item).options(selectinload(Item.item_type_master)).where(Item.id.in_(ordered[start:start+6000])).order_by(Item.id)
+        stmt = select(Item).options(joinedload(Item.item_type_master)).where(Item.id.in_(ordered[start:start+6000])).order_by(Item.id)
         if lock:
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+            stmt = stmt.with_for_update(of=Item).execution_options(populate_existing=True)
         items.update({item.id: item for item in db.session.scalars(stmt)})
     return items
 
@@ -198,7 +201,10 @@ class Catalog:
             for label in (kind.code, f'{kind.code} — {kind.name}', f'{kind.code} - {kind.name}', kind.name):
                 self.type_by_name[label.casefold()].add(kind.id)
         self.by_type_code = {k.code.casefold(): k for k in self.types.values()}
-        self.custom = dict(db.session.execute(text('SELECT code, name FROM stock_custom_units')).all())
+        needs_units = any(r.get('stock_uom') for r in rows) or any(
+            (item.stock_uom or '').startswith('CUS-') for item in self.items.values())
+        self.custom = (dict(db.session.execute(text('SELECT code, name FROM stock_custom_units')).all())
+                       if needs_units else {})
 
     def identify(self, raw, problems):
         matches = {k: self.by_key[k].get(raw[k]) for k in _IDENTIFIERS if raw[k]}
@@ -230,6 +236,20 @@ class Catalog:
         return self.items[next(iter(owners))] if owners else None
 
     def resolve_fields(self, raw, item, errors):
+        # A sparse capacity sheet is an amendment to the matched parent only.
+        # Preserve even legacy blank fields and the existing confirmation state.
+        if ('pallet_capacity' in raw and item and all(not raw.get(k) or raw[k] == getattr(item,k) for k in ('item_code','nupco_code'))
+                and not any(raw.get(k) for k in LABELS if k not in (*_IDENTIFIERS, 'pallet_capacity'))):
+            values = {k:getattr(item,k) for k in LABELS if k != 'item_ref'}
+            values['stock_confirmed'] = item.stock_confirmed
+            if raw.get('pallet_capacity'):
+                try:
+                    values['pallet_capacity'] = attributes.capacity(raw['pallet_capacity'])
+                    attributes.validate_capacity(values['pallet_capacity'], item.stock_uom,
+                                                 item.item_type_master.raw_material)
+                except ItemValidationError as exc:
+                    errors.append(str(exc))
+            return values
         parent = self.suppliers.get(item.supplier_id) if item else None
         supplier = self.supplier_by_name.get(supplier_identity_key(raw['supplier_id'])) if raw['supplier_id'] else parent
         if not supplier or (not supplier.is_active and supplier != parent):
@@ -321,7 +341,7 @@ class Plan:
                     changes.append(dict(field=LABELS[key], old=context.display(key, getattr(item, key)),
                                         new=context.display(key, values[key])))
         action = 'error' if self.errors else 'new' if not item else 'updated' if changes else 'unchanged'
-        shown = {k: context.display(k, values[k]) if values.get(k) is not None else raw[k] for k in LABELS}
+        shown = {k: context.display(k, values[k]) if values.get(k) is not None else raw.get(k,'') for k in LABELS}
         # Bind confirmation to the source, permanent item, reviewed targets, user
         # and the original database version, including changes outside the sheet.
         stamp = None
@@ -337,7 +357,9 @@ class Plan:
             item_type=shown['item_type_id'], supplier_name=shown['supplier_id'],
             stock_uom=values.get('stock_uom') or '', factory_order_uom=shown['factory_order_uom'],
             active_display=shown['is_active'], stock_display=shown['stock_uom'] or 'Unassigned',
-            extra={k:shown[k] for k in attributes.LABELS},
+            extra=dict({k:shown[k] for k in attributes.LABELS},
+                       previous_capacity=attributes.show(item.pallet_capacity) if item else '',
+                       pallet_capacity=raw.get('pallet_capacity') or shown['pallet_capacity']),
             missing=attributes.missing(values,bool(context.types.get(values.get('item_type_id')) and
                 context.types[values['item_type_id']].raw_material)) if values and item else [],
             status=action, errors=tuple(dict.fromkeys(self.errors)), changes=changes, submitted=raw,
@@ -390,6 +412,8 @@ def _flavour_plan(context, row, problems, registered, by_id, by_code, by_name):
         problems.append('Item ID does not match Parent Item ID.')
     if row['nupco_code'] and row['nupco_code'] != parent.nupco_code:
         problems.append('NUPCO Trade Code belongs to a different item.')
+    if row.get('pallet_capacity'):
+        problems.append('Pallet Capacity belongs on the parent item row. Leave this flavour cell blank.')
     pk = row.get('flavour_id','')
     child = by_id.get(pk) if pk else by_code.get((parent.id,row['item_code'].lower()))
     if pk and (not child or child.item_id != parent.id):

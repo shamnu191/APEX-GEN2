@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Allocate Batch · Book Quantity · {{ app_name }}{% endblock %}
 {% block page_heading %}Allocate Batch{% endblock %}
-{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('operations.booked_qty') }}">← Back to Delivery Schedule</a></nav>
+{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary" href="{{ url_for('operations.booked_qty') }}">← Back to Delivery Schedule</a></nav>
 <div class="ops-allocation-page-shell">
   <section class="hero-strip phase4-hero transfer-out-module-header ops-allocation-page-hero">
     <div>

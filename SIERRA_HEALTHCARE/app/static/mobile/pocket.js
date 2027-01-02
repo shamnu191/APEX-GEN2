@@ -11,7 +11,7 @@
     const ar=(document.documentElement.lang==='ar'||document.documentElement.dir==='rtl');
     const splitSel='.aw-split,.ar-split,.iv-split,.wf-grid,.osh-list-layout';
     const masterSel='.aw-index,.ar-queue,.iv-index,.wf-queue-frame,.osh-queue,#dispatched-index,#ship-po-index';
-    const cardSel='.ar-record,.aw-record,.iv-record,.wf-card,.sc-native-card,[aria-controls$="Preview"],[data-entry-key],[data-osh-preview],[data-delivery-note-id]';
+    const cardSel='.ar-record,.aw-record,.iv-record,.wf-card,.sc-native-card,[aria-controls$="Preview"],[data-entry-key],[data-osh-preview],[data-delivery-note-id],[data-note-id]';
     const states=new WeakMap(), tables=new Set(), sections=new Set();
     let focused,raised,scheduled=false,pending=false;
     const button=label=>{
@@ -53,15 +53,17 @@
       const previous=states.get(split);
       if(previous?.master===master && previous?.detail===detail&&previous.back.isConnected)return;
       master.classList.add('am-master');detail.classList.add('am-detail');split.classList.add('am-split');
-      const back=previous?.back||button(ar?'العودة إلى القائمة':'Back to list');
+      const back=previous?.back||button(ar?'العودة إلى القائمة':'Back to List');
       back.className='am-back';
       if(!previous)back.addEventListener('click',()=>closePane(split));
       if(!back.isConnected)split.insertBefore(back,master);
+      const key=split.id||split.dataset.recordPreview||detail.id||master.id||'record';
+      window.ApexListReturn?.decorate(back,'mobile','apexMobileReturn-'+key);
       const state={visit:previous?.visit||Math.random().toString(36).slice(2),back,master,detail,scroll:previous?.scroll||0,trigger:previous?.trigger};
       states.set(split,state);
       const q=new URLSearchParams(location.search);
       const direct=split.dataset.recordPreview && q.has(split.dataset.recordPreview)||
-        ['po_id','selected_invoice','selected_delivery_note','selected','order_id','load_id','request_id','selected_id','selected_request','selected_item'].some(k=>q.has(k));
+        ['po_id','selected_invoice','selected_delivery_note','selected_note','selected','order_id','load_id','request_id','selected_id','selected_request','selected_item'].some(k=>q.has(k));
       if((!previous&&(direct||pending||split.closest('[data-invoice-detail-page=true]')))||focused===split){
         pending=false;show(split,null,false)
       }

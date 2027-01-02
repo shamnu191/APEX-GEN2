@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% block title %}ERP Email {{ email.id }} · {{ app_name }}{% endblock %}
 {% block content %}
-<section class="hero-strip"><div><strong>ERP Email {{ email.id }}</strong><p>{{ email.subject }}</p></div><a class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">← Back</a></section>
+<section class="hero-strip"><div><strong>ERP Email {{ email.id }}</strong><p>{{ email.subject }}</p></div><a data-list-exit class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">← Back</a></section>
 <section class="panel"><div class="panel-heading"><h2>{{ email.status|title }}</h2></div>
 <p><strong>From:</strong> {{ email.sender_name or 'ERP sender not yet resolved' }} &lt;{{ email.sender_email or '—' }}&gt; · <strong>Initiated by:</strong> {{ email.initiator.username if email.initiator else 'System' }}</p>
 <p>{% for recipient in email.recipients %}<span>{{ recipient.recipient_type }}: {{ recipient.email }}{% if not loop.last %} · {% endif %}</span>{% endfor %}</p>

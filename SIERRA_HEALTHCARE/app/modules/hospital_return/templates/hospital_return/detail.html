@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/receiving0387.css') }}">
 {% set record,area,actor,exr,tro,trr=header %}
 <section id="hospitalReturnDetail" class="er-page hr-page internal-detail-page">
-<a class="btn btn-secondary" href="{{ url_for('expired_return.index' if expired_only else 'hospital_return.index') }}">← Back to List</a>
+<a data-list-exit class="btn btn-secondary" href="{{ url_for('expired_return.index' if expired_only else 'hospital_return.index') }}">← Back to List</a>
 <header class="er-heading"><div><small>{{ 'Expired Return' if expired_only else 'Hospital Return' }} · Confirmed</small><h1>{{exr if expired_only else record.return_ref}}</h1></div>
 {% if expired_only and can_parent %}<a class="btn btn-secondary" href="{{url_for('hospital_return.detail',return_id=record.id)}}">Hospital Return {{record.return_ref}}</a>
 {% elif not expired_only and exr and can_expired %}<a class="btn btn-secondary" href="{{url_for('expired_return.detail',return_id=record.expired_return_id)}}">Expired Return {{exr}}</a>{% endif %}</header>

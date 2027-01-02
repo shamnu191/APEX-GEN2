@@ -6,7 +6,7 @@
 {% block content %}
 {% set values = form_values|default({}) %}
 <section class="panel task-form-card">
-  <div class="panel-head"><div><p class="eyebrow">Tasks · New Issue</p><h2>Create Task</h2><p>Assign one shared action or issue to one or more active ERP users.</p></div><a class="btn btn-ghost" href="{{ workspace_url_for('tasks.list_tasks') }}">Back to Tasks</a></div>
+  <div class="panel-head"><div><p class="eyebrow">Tasks · New Issue</p><h2>Create Task</h2><p>Assign one shared action or issue to one or more active ERP users.</p></div><a data-list-exit class="btn btn-ghost" href="{{ workspace_url_for('tasks.list_tasks') }}">← Back to List</a></div>
   <form method="post" class="task-form" id="taskCreateForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="creation_token" value="{{ creation_token }}">
     <label class="field"><span>Task Title <b>*</b></span><input name="title" maxlength="255" value="{{ values.get('title', '') }}" required></label>

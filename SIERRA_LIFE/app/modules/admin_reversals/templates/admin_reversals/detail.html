@@ -18,7 +18,7 @@
   <div class="reversal-detail-actions">
     {% if assessment.state=='can_revert' %}<button type="button" class="btn btn-primary" id="adminPreviewReversal">Preview Revert</button>{% endif %}
     {% if assessment.correction_url %}<a class="btn btn-secondary" href="{{ assessment.correction_url }}">Open Existing Correction Workflow</a>{% endif %}
-    <a class="btn btn-ghost" href="{{ url_for('admin_reversals.history') }}">Back to History</a>
+    <a data-list-exit class="btn btn-ghost" href="{{ url_for('admin_reversals.history') }}">← Back to List</a>
   </div><div id="adminReversalNotice" class="reversal-notice" role="status" hidden></div>
 </section>
 <div class="erp-modal" id="adminReversalModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="adminReversalTitle"><div class="erp-modal-backdrop" data-reversal-close></div><div class="erp-modal-card reversal-modal-card">

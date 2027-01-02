@@ -14,7 +14,7 @@
 
 <section class="panel delivery-request-page delivery-request-po-selector-page" id="deliveryRequestPage">
   <div class="panel-head delivery-request-page-head">
-    <div><a class="btn btn-ghost" href="{{ return_url }}" data-delivery-exit>← Back</a></div>
+    <div><a {% if direct %}data-list-exit{% else %}data-list-skip{% endif %} class="btn btn-ghost" href="{{ return_url }}" data-delivery-exit>← Back</a></div>
     <div><p class="eyebrow">AUTHORIZED OPERATIONS · SINGLE PO REQUEST</p><h2>{{ 'Celiac Delivery Request' if direct and direct.request_type == 'CELIAC' else 'Request Delivery' }}</h2><p>{{ 'PO ' ~ direct.po_number ~ ' · ' ~ ('Celiac' if direct.request_type == 'CELIAC' else 'PO Delivery') if direct else 'Search for the purchase order you want to request.' }}</p></div>
   </div>
 

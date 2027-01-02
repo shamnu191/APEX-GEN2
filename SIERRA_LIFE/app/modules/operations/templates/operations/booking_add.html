@@ -1,9 +1,9 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Book Quantity · Operations · {{ app_name }}{% endblock %}
 {% block page_heading %}Book Quantity{% endblock %}
-{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('operations.booked_qty') }}">← Back to Delivery Schedule</a></nav>
+{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"></nav>
 <section class="ops-entry-page-head">
-  <div><a class="btn btn-secondary ops-entry-back-button" href="{{ url_for('operations.booked_qty') }}" data-booking-back>← Back</a><span class="phase-tag">OPERATIONS</span><div><h2>Book Quantity</h2><p>Select one Operations PO first, then choose any currently bookable Lines and enter their Booking Quantity / Delivery Date.</p></div></div>
+  <div><a data-list-exit class="btn btn-secondary ops-entry-back-button" href="{{ url_for('operations.booked_qty') }}" data-booking-back>← Back to List</a><span class="phase-tag">OPERATIONS</span><div><h2>Book Quantity</h2><p>Select one Operations PO first, then choose any currently bookable Lines and enter their Booking Quantity / Delivery Date.</p></div></div>
 </section>
 
 <div class="modal-error ops-entry-page-error" id="opsBookingMultiError" hidden></div>

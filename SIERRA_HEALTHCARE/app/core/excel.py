@@ -595,6 +595,9 @@ def _build_xlsx_response_bytes(
             if header in wrap_columns:
                 alignment = ALIGN_LEFT_WRAP
                 row_needs_wrap = row_needs_wrap or bool(str(normalized))
+            elif header in ("Pallet Capacity", "Product Net Weight") and sheet_name == "Items":
+                alignment = ALIGN_RIGHT
+                number_format = "General" if isinstance(normalized, Number) else "@"
             elif _is_quantity_header(header):
                 alignment = ALIGN_RIGHT
                 if isinstance(normalized, Number):
@@ -1117,9 +1120,9 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
     wb = Workbook()
     ws = wb.active
     ws.title = "Items"
-    wb.properties.identifier = 'APEX-ITEMS-0373'
+    wb.properties.identifier = 'APEX-ITEMS-0400'
     headers = ["Item Code","NUPCO Code","NUPCO Trade Code","Item Name","Item Type","Supplier",
-               "Pack Size","Product Net Weight","Stock UOM","Barcode","SFDA","Shelf Life (days)",
+               "Pack Size","Pallet Capacity","Product Net Weight","Stock UOM","Barcode","SFDA","Shelf Life (days)",
                "Item ID","Factory Order UOM","Status","Parent Item ID","Flavour ID","Flavour Name"]
     _template_header(ws, headers)
 
@@ -1149,7 +1152,7 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
                for code,(name,_) in catalog()[0].items()]
     units=_helper_sheet(wb,"_STOCK_UNITS",["Entry","Unit","Code"],options)
     _named_range(wb,"STOCK_UNITS",units.title,"A",len(options)+1)
-    _list_validation(ws,f"I2:I{TEMPLATE_INPUT_ROWS+1}","=STOCK_UNITS",title="Stock UOM",message="Select or type a unit name or catalogue code. Leave blank to retain the current unit.",allow_blank=True)
+    _list_validation(ws,f"J2:J{TEMPLATE_INPUT_ROWS+1}","=STOCK_UNITS",title="Stock UOM",message="Select or type a unit name or catalogue code. Leave blank to retain the current unit.",allow_blank=True)
     ws.data_validations.dataValidation[-1].showErrorMessage = False
     from openpyxl.comments import Comment
     for col, note in {
@@ -1157,26 +1160,32 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
         "B":"Optional shared NUPCO Code. Never used to match an Item Master update.",
         "C":"Unique NUPCO Trade Code. Digits only. Optional for raw materials.",
         "E":"Leave blank for unassigned new items or to keep the current classification.",
-        "I":"Select a Stock UOM for new raw materials. A blank preserves existing stock units.",
-        "J":"Use text to preserve leading zeros.",
-        "L":"Shelf life in whole days.",
-        "M":"Permanent Item ID from export. Use it when changing both unique codes.",
-        "N":"Sierra Life order packaging only. Blank keeps the existing unit.",
-        "P":"For a flavour row enter its parent Item ID, fill Item Code with the flavour code, and add the Flavour Name.",
-        "Q":"Keep the exported ID to amend this flavour. Leave blank for new flavours.",
-        "R":"Enter only the flavour on its own row, e.g. Vanilla. Leave these three columns blank for parent products."
+        "H":"Optional units per pallet for the parent item. Use whole pieces for PCS. A blank retains the saved capacity.",
+        "I":"Product Net Weight is independent of Pallet Capacity.",
+        "J":"Select a Stock UOM for new raw materials. A blank preserves existing stock units.",
+        "K":"Use text to preserve leading zeros.",
+        "M":"Shelf life in whole days.",
+        "N":"Permanent Item ID from export. Use it when changing both unique codes.",
+        "O":"Sierra Life order packaging only. Blank keeps the existing unit.",
+        "Q":"For a flavour row enter its parent Item ID, fill Item Code with the flavour code, and add the Flavour Name.",
+        "R":"Keep the exported ID to amend this flavour. Leave blank for new flavours.",
+        "S":"Enter only the flavour on its own row, e.g. Vanilla. Leave these three columns blank for parent products."
     }.items():
         ws[col+"1"].comment=Comment(note,"APEX GEN2")
-    widths=dict(zip("ABCDEFGHIJKLMNOPQR",(22,22,25,40,27,38,18,26,24,24,22,22,22,25,15,24,24,36)))
+    widths=dict(zip("ABCDEFGHIJKLMNOPQRS",(22,22,25,40,27,38,18,26,26,24,24,22,22,22,25,15,24,24,36)))
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
-    for row in range(2, TEMPLATE_INPUT_ROWS + 2):
-        ws.cell(row=row, column=1).number_format = "@"
-        ws.cell(row=row, column=2).number_format = "@"
-        for col in (3,7,9,10,11,13,14,16,17,18):
-            ws.cell(row=row, column=col).number_format = "@"
-        for col in range(1, 19):
-            ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
+    # Resolve the two input styles once, rather than looking up the same
+    # fill, format and font in the workbook registry for every cell.
+    text_columns = {1,2,3,7,10,11,12,14,15,17,18,19}
+    for col in range(1,len(headers)+1):
+        cell = ws.cell(2,col)
+        cell.fill = TEMPLATE_INPUT_FILL
+        if col in text_columns:
+            cell.number_format = "@"
+        style = cell._style
+        for row in range(3,TEMPLATE_INPUT_ROWS+2):
+            ws.cell(row,col)._style = style
 
     _list_validation(
         ws, f"F2:F{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_SUPPLIERS",
@@ -1187,6 +1196,23 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
         title="Item Type", allow_blank=True, message="Select an active Item Type from Item Type Master.",
     )
 
+    # The server resolves omitted UOMs and Item Types against the live parent.
+    last = TEMPLATE_INPUT_ROWS + 1
+    validation = DataValidation(type="custom", allow_blank=True,
+        formula1='OR(H2="",AND(Q2="",R2="",S2="",ISNUMBER(H2),H2>0,H2<1E15,ROUND(H2,9)=H2,OR(AND(J2<>"PCS",J2<>"H87"),INT(H2)=H2)))')
+    validation.errorTitle = "Invalid Pallet Capacity"
+    validation.error = "Use a positive parent item quantity with up to 9 decimal places. PCS must be whole."
+    validation.promptTitle = "Pallet Capacity"
+    validation.prompt = "Optional units per pallet. Leave blank to preserve the saved value."
+    validation.showErrorMessage = validation.showInputMessage = True
+    ws.add_data_validation(validation)
+    validation.add(f"H2:H{last}")
+    shelf = DataValidation(type="whole",operator="between",formula1="1",formula2="2147483647",allow_blank=True)
+    shelf.error = "Shelf life must be a positive whole number of days."
+    shelf.showErrorMessage = True
+    ws.add_data_validation(shelf)
+    shelf.add(f"M2:M{last}")
+    _list_validation(ws, f"P2:P{last}", '"Active,Inactive"', title="Status", message="Choose Active or Inactive.", allow_blank=True)
     output = BytesIO()
     wb.save(output)
     output.seek(0)

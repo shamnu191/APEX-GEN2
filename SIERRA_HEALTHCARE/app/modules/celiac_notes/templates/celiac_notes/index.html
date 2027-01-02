@@ -13,7 +13,7 @@
 <section class="panel" id="celiacNotes">
 <header class="panel-head"><div {% if page %}data-page-info-part="heading"{% endif %}><p class="eyebrow">Operations · {{ 'Delivery Request' if selector else 'Celiac Delivery Notes' }}</p>
 <h2>{{ n.hospital ~ ' – ' ~ n.area if n else 'Create Celiac Delivery Note' if editor else 'Select Delivery Note' if selector else 'Celiac Delivery Notes' }}</h2></div>
-<div class="cn-flex">{% if not page %}<a class="btn btn-ghost" id="cnBack" href="{{ url_for(endpoint,q=q) }}">← All notes</a>{% elif edit %}<a class="btn btn-primary" href="{{ url_for(endpoint,new=1) }}" id="cnNew">Create New Record</a>{% endif %}</div></header>
+<div class="cn-flex">{% if not page %}<a data-list-exit class="btn btn-ghost" id="cnBack" href="{{ url_for(endpoint,q=q) }}">← All notes</a>{% elif edit %}<a class="btn btn-primary" href="{{ url_for(endpoint,new=1) }}" id="cnNew">Create New Record</a>{% endif %}</div></header>
 {% if message %}<p role="alert">{{ message }}</p>
 {% elif cancelled %}<p>Delivery Note {{ cancelled.reference }} · {{ cancelled.hospital }} – {{ cancelled.area }} · Cancelled</p>
 {% elif page %}

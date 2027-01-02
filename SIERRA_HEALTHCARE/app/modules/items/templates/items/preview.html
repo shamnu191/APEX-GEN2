@@ -91,7 +91,7 @@
         <th data-layout-column="nupco" data-layout-min-width="90" data-layout-width="135" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">NUPCO Trade Code</th>
         <th data-layout-column="item_name" data-layout-min-width="100" data-layout-width="194" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item Name</th>
         <th data-layout-column="item_type" data-layout-min-width="64" data-layout-width="99" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item Type</th>
-        <th data-layout-column="stock_uom" data-layout-min-width="72" data-layout-width="100" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Stock UOM</th>
+        <th data-layout-column="pack_size" data-layout-width="120">Pack Size</th><th data-layout-column="pallet_capacity" data-layout-width="165">Pallet Capacity</th><th data-layout-column="stock_uom" data-layout-min-width="72" data-layout-width="100" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Stock UOM</th>
         <th data-layout-column="supplier" data-layout-min-width="85" data-layout-width="153" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Supplier</th>
         <th data-layout-column="validation" data-layout-min-width="225" data-layout-width="348" data-layout-required="true" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Validation &amp; changes</th>
       </tr></thead>
@@ -104,9 +104,13 @@
         <td class="mono item-identity">{{row.nupco_code or '—'}}</td>
         <td class="item-identity">{{row.item_name or '—'}}{% if row.active_display == 'Inactive' %}<small>Inactive</small>{% endif %}</td>
         <td>{{row.item_type or '—'}}</td>
+        <td>{{row.extra.pack_size or '—'}}</td>
+        <td class="item-identity">{% if row.submitted.parent_ref %}Parent item{% else %}
+          <small>Previous · {{row.extra.previous_capacity or '—'}}</small>
+          <span>Proposed · {{ row.extra.pallet_capacity or '—' }}</span>{% endif %}</td>
         <td class="item-identity">{{row.stock_display}}{% if row.submitted.factory_order_uom %}<small>Factory · {{row.factory_order_uom}}</small>{% endif %}</td>
         <td class="item-identity">{{row.supplier_name or '—'}}
-          {% for key,label in [('pack_size','Pack Size'),('product_net_weight','Product Net Weight'),('barcode','Barcode'),('sfda','SFDA'),('shelf_life_days','Shelf Life (days)')] %}
+          {% for key,label in [('product_net_weight','Product Net Weight'),('barcode','Barcode'),('sfda','SFDA'),('shelf_life_days','Shelf Life (days)')] %}
           {% if row.extra.get(key) %}<small>{{ label }} · {{ row.extra[key] }}</small>{% endif %}{% endfor %}</td>
         <td class="item-validation">{% if row.missing %}<small class="ev-required">Review Required · {{row.missing|join(', ')}}</small>{% endif %}
           <span class="item-result {{row.status}}">{{labels[row.status] if row.status != 'error' else 'Error'}}</span>

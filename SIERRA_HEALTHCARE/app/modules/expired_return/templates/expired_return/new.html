@@ -2,7 +2,7 @@
 {% block title %}Receive Expired Return | APEX GEN2{% endblock %}
 {% block content %}
 <section class="er-page internal-detail-page" id="erApp" data-api="{{ url_for('expired_return.index').rstrip('/') }}" data-confirm="{{ 'yes' if can_confirm else 'no' }}">
-<a class="btn btn-secondary" href="{{ url_for('expired_return.index') }}">← Back to Expired Return</a>
+<a data-list-exit class="btn btn-secondary" href="{{ url_for('expired_return.index') }}">← Back to List</a>
 <header class="er-heading"><div><p class="text-muted">Sierra Healthcare · Inventory</p><h1>Receive Expired Return</h1><p>Enter expired batches, allocate their full quantity, then review and confirm the physical receipt.</p></div></header>
 <p id="erMessage" class="er-message" role="status" aria-live="polite" hidden></p>
 <form id="erForm"><section class="panel er-grid"><label>PO Number — Optional<input id="erPO" maxlength="120" autocomplete="off"><small>Entered text is retained. A Sales PO link is added only for an exact match.</small></label><label>Area *<select id="erArea" required><option value="">Select Area</option>{% for a in areas %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></label><label>Customer Name *<input id="erCustomer" maxlength="200" required autocomplete="organization"></label><label>Remarks<textarea id="erRemarks" maxlength="2000" rows="2"></textarea></label></section>

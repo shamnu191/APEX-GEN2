@@ -306,7 +306,7 @@
     if(target){
       const css=document.createElement('link');
       css.rel='stylesheet';css.href=new URL('folio.css',assetBase);
-      const js=document.createElement('script');js.src=new URL('folio.js',assetBase);
+      const js=document.createElement('script');js.src=new URL('folio.js?v=0400',assetBase);
       js.dataset.register=target;
       let pending;
       const deferSelection=e=>{

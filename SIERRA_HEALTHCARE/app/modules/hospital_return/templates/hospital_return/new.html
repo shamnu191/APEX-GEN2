@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/receiving0387.css') }}">
 <section class="er-page hr-page internal-detail-page" id="hrApp" data-api="{{url_for('hospital_return.index').rstrip('/')}}" data-today="{{today}}">
  <header class="er-heading"><div><h1>New Hospital Return</h1><small>APEX assigns the return reference on confirmation.</small></div>
-  <a href="{{url_for('hospital_return.index')}}" class="btn btn-secondary">Back to Hospital Return</a>
+  <a data-list-exit href="{{url_for('hospital_return.index')}}" class="btn btn-secondary">← Back to List</a>
  </header>
  <div id="receivingEdit">
   <section class="panel er-grid">

@@ -12,6 +12,7 @@
   <template>
     <link rel="stylesheet" href="{{ url_for('static',filename='css/task_cards.css') }}">
     <link rel="stylesheet" href="{{ url_for('static',filename='css/task_attachments.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static',filename='css/list_return.css') }}?v=0400">
     <div id="taskStage" hidden>
   <main>
     <div class="pageTop">
@@ -64,4 +65,4 @@
 {% endblock %}
 {% block extra_scripts %}
 <script defer src="{{ url_for('static', filename='js/task_attachments.js') }}"></script>
-<script defer src="{{ url_for('static', filename='js/task_cards.js') }}"></script>{% endblock %}
+<script defer src="{{ url_for('static', filename='js/task_cards.js') }}?v=0400"></script>{% endblock %}

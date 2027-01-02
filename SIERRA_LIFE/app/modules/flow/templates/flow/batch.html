@@ -10,10 +10,11 @@
 {% set correction = false %}
 {% set label, color=status(b) %}
 {% set back=url_for(endpoint,q=request.args.get('q',''),line_id=request.args.get('line_id',''),state=request.args.get('state'),sort=request.args.get('sort'),page=request.args.get('list_page',1),size=request.args.get('list_size',10),legacy=1 if mode=='production' else none) %}
+<a id="ff-return-list" data-list-return="factory" data-page-info-keep class="ff-btn ff-secondary" href="{{back}}#ff-lot-{{b.id}}">{{tr('← Back to List','العودة إلى القائمة →')}}</a>
 <section class="ff-card floor-card" id="ff-batch-{{b.id}}">
   <div class="ff-toolbar">
     <h2>{{b.item.item_name}} · <bdi>{{b.batch_number}}</bdi></h2><span class="ff-badge {{color}}">{{label}}</span>
-    <a id="ff-return-list" class="ff-btn ff-secondary" style="margin-inline-start:auto" href="{{back}}#ff-lot-{{b.id}}">{{tr('Back to list','العودة للقائمة')}}</a>
+    
   </div>
   <div class="ff-toolbar">
     <strong>{{b.item.item_code}} · {{b.item.uom_display}}</strong>

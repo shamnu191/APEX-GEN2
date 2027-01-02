@@ -1,7 +1,12 @@
 """Read-only request workbooks and response evidence. The supplied workbook stays immutable."""
 from collections import Counter, defaultdict
+from copy import copy
+from functools import lru_cache
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from ..items.models import Item
+from ..item_types.models import ItemType
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -83,9 +88,42 @@ class RequestLine:
     lots: list[Lot] = field(default_factory=list)
     letter: str | None = None
     letter_id: int | None = None
+    pallets: int | None = None
 
 
-def _request_lines(row):
+def pallet_count(requested, capacity, unit, raw=False, request_unit=None):
+    """Use the line total once, before any receipt grouping or partial booking."""
+    if not unit or capacity is None or requested is None:
+        return None
+    if request_unit and request_unit != unit:
+        from apex_runtime.stock_units import resolve
+        try:
+            if resolve(request_unit) != unit:
+                return None
+        except ValueError:
+            return None
+    try:
+        if isinstance(requested, int) and isinstance(capacity, Decimal) and capacity.is_finite():
+            if (0 < requested <= 2**63-1 and 0 < capacity < 10**15 and capacity == capacity.to_integral_value()):
+                size = int(capacity)
+                total = (requested + size - 1) // size
+                return total if total < 10**15 else None
+        qty, size = Decimal(str(requested)), Decimal(str(capacity))
+        if not (qty.is_finite() and size.is_finite() and 0 < qty <= 2**63-1 and 0 < size < 10**15):
+            return None
+        if (size != size.quantize(Decimal('0.000000001')) or
+                ((not raw or unit == 'H87') and size != size.to_integral_value())):
+            return None
+        # No floating point conversion or context-dependent division at an exact boundary.
+        qn, qd = qty.as_integer_ratio()
+        sn, sd = size.as_integer_ratio()
+        total = -(-(qn * sd) // (qd * sn))
+        return total if total < 10**15 else None  # Excel's exact numeric limit
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
+
+
+def _request_lines(row, *, exporting=False):
     # The request relationship is ordered by permanent line ID, independently
     # of the grouping, pagination and editable lines in the browser.
     records = {}
@@ -95,6 +133,11 @@ def _request_lines(row):
             raise work.BookingError('This request line has inconsistent PO references.', line.id, 409)
         records[line.id] = RequestLine(line.id, entry.id, line.item_id,
             entry.order.external_po_number, entry.line_number, line.requested_qty)
+        if exporting and line.item is not None:
+            item = line.item
+            records[line.id].pallets = pallet_count(line.requested_qty, item.pallet_capacity,
+                item.stock_uom, bool(item.item_type_master and item.item_type_master.raw_material),
+                line.celiac_uom)
     return records
 
 
@@ -301,7 +344,7 @@ def _output(records):
     """Each line contributes either one planning row or its distinct receipts."""
     rows = []
     for line in records.values():
-        base = dict(B=line.po, C=line.number, F='0.41666666666666669')
+        base = dict(B=line.po, C=line.number, G=line.pallets, F='0.41666666666666669')
         if not line.lots:
             rows.append(dict(base, I=line.requested))
             continue
@@ -317,7 +360,7 @@ def _output(records):
 
 
 def export_rows(row, actor, choices):
-    records = _request_lines(row)
+    records = _request_lines(row, exporting=True)
     _saved_choices(row, actor, records, choices)
     return _output(records)
 
@@ -346,9 +389,12 @@ def capture_response(row, task, results, tokens, actor):
 
 def historical_rows(task, actor):
     # A snapshot never follows the current booking, quantities or warehouse balance.
-    stmt = (select(Evidence, Letter.reference, Location.warehouse_id)
+    stmt = (select(Evidence, Letter.reference, Location.warehouse_id,
+                   Item.pallet_capacity, Item.stock_uom, ItemType.raw_material, L.celiac_uom)
         .select_from(Evidence)
         .join(L, and_(L.id == Evidence.line_id, L.delivery_request_id == task.request_id))
+        .outerjoin(Item, Item.id == Evidence.item_id)
+        .outerjoin(ItemType, ItemType.id == Item.item_type_id)
         .outerjoin(Location, Location.id == Evidence.location_id)
         .outerjoin(Letter, and_(Letter.id == Evidence.letter_id, Letter.task_id == Evidence.task_id,
                       Letter.line_id == Evidence.line_id, Letter.entry_id == Evidence.entry_id))
@@ -356,10 +402,11 @@ def historical_rows(task, actor):
     records, restricted = {}, set()
     warehouses = getattr(actor, 'warehouse_ids', None)
     can_print = None
-    for f, ref, warehouse in db.session.execute(stmt):
+    for f, ref, warehouse, capacity, unit, raw, requested_unit in db.session.execute(stmt):
         if f.line_id not in records:
             records[f.line_id] = RequestLine(f.line_id, f.entry_id, f.item_id, f.po_number,
-                                             f.po_line, f.requested_qty)
+                                             f.po_line, f.requested_qty,
+                                             pallets=pallet_count(f.requested_qty, capacity, unit, raw, requested_unit))
         line = records[f.line_id]
         if f.source_line_id is not None:
             if warehouses is not None and warehouse not in warehouses:
@@ -378,15 +425,19 @@ def historical_rows(task, actor):
         return _output(records)
     # Older releases have no snapshot table entries. Results, never the new
     # cycle's request collection, identify the historical set of lines.
-    stmt = (select(Result, L.operations_entry_id, L.item_id, PO.external_po_number, Entry.line_number)
+    stmt = (select(Result, L.operations_entry_id, L.item_id, PO.external_po_number, Entry.line_number,
+                   Item.pallet_capacity, Item.stock_uom, ItemType.raw_material, L.celiac_uom)
         .select_from(Result).join(L, L.id == Result.line_id)
         .join(Entry, Entry.id == L.operations_entry_id).join(PO, PO.id == Entry.operations_order_id)
+        .outerjoin(Item, Item.id == L.item_id)
+        .outerjoin(ItemType, ItemType.id == Item.item_type_id)
         .where(Result.task_id == task.id, L.delivery_request_id == task.request_id)
         .order_by(L.id))
     bindings, new = {}, {}
-    for result, entry, item, po, number in db.session.execute(stmt):
+    for result, entry, item, po, number, capacity, unit, raw, requested_unit in db.session.execute(stmt):
         key = result.line_id
-        records[key] = RequestLine(key, entry, item, po, number, result.requested_qty)
+        records[key] = RequestLine(key, entry, item, po, number, result.requested_qty,
+            pallets=pallet_count(result.requested_qty, capacity, unit, raw, requested_unit))
         if result.booking_id and result.asn_id and result.action in ('NEW','EXISTING'):
             bindings[key] = (result.booking_id, result.asn_id, task.answered_at)
             if result.action == 'NEW':
@@ -403,11 +454,21 @@ _ROW = re.compile(r'<row r="(\d+)"[^>]*>.*?</row>', re.S)
 _CELL = re.compile(r'<c r="([A-M])\d+" s="(\d+)"/>')
 
 
-def _write_data(sheet, rows):
+@lru_cache(maxsize=1)
+def _blank_assets(path, revision):
+    # Cache only the shipped, empty form. ZipInfo is copied for each output,
+    # since writestr changes offsets and sizes. User rows are never retained.
+    with ZipFile(path) as source:
+        parts = tuple((member, source.read(member)) for member in source.infolist())
+    sheet = next(data for member, data in parts if member.filename == 'xl/worksheets/sheet1.xml').decode('utf-8')
+    templates = {int(m[1]):m.group() for m in _ROW.finditer(sheet) if int(m[1]) >= 9}
+    return parts, sheet, templates
+
+
+def _write_data(sheet, templates, rows):
     last = 8 + len(rows)
     if not rows or last > 1048576:
         raise ValueError('Check the number of saved batches.')
-    templates = {int(m[1]):m.group() for m in _ROW.finditer(sheet) if int(m[1]) >= 9}
 
     def render(number, values):
         def cell(m):
@@ -435,13 +496,13 @@ def _write_data(sheet, rows):
 
 def workbook(rows):
     stream = BytesIO()
-    with ZipFile(MASTER) as source, ZipFile(stream, 'w') as target:
-        for member in source.infolist():
-            data = source.read(member)
+    parts, blank, templates = _blank_assets(MASTER, MASTER.stat().st_mtime_ns)
+    with ZipFile(stream, 'w') as target:
+        for member, data in parts:
             if member.filename == 'xl/worksheets/sheet1.xml':
-                data = _write_data(data.decode('utf-8'), rows).encode('utf-8')
+                data = _write_data(blank, templates, rows).encode('utf-8')
             elif member.filename == 'xl/workbook.xml' and len(rows) > 25:
                 data = data.replace(b'$B$8:$M$33', f'$B$8:$M${8+len(rows)}'.encode())
-            target.writestr(member, data)
+            target.writestr(copy(member), data)
     stream.seek(0)
     return stream

@@ -19,6 +19,9 @@ const shadow=host.attachShadow({mode:'open'});
 const style=document.createElement('link');
 style.rel='stylesheet';style.href=new URL('folio_panel.css',tag.src);
 shadow.append(style);
+const returns=document.createElement('link');
+returns.rel='stylesheet';returns.href=new URL('../css/list_return.css?v=0400',tag.src);
+shadow.append(returns);
 if(!life&&origin==='summary'){
   const groupsCSS=document.createElement('link');
   groupsCSS.rel='stylesheet';groupsCSS.href=new URL('../css/flavour_groups.css',tag.src);
@@ -443,6 +446,12 @@ const link=(path,label,icon,cls)=>path?action('url:'+path,icon,label,cls):'';
 const headline=(t,sub,right)=>{
   bar.innerHTML=button('back',ico('arrow-left')+'Back','goBack','Back')+
     '<div class="pageName"><h2>'+t+'</h2>'+(sub?'<small>'+sub+'</small>':'')+'</div>'+(right||'');
+  // Nested line, payment, batch and related-record views still use their own step Back.
+  if(!views.length&&!current?.line&&!current?.receipt&&!current?.paymentPanel&&
+     !(current?.item&&!current.data?.links)){
+    const node=bar.querySelector('.goBack');
+    if(node)window.ApexListReturn?.decorate(node,'folio','folioBackToList');
+  }
 };
 const taxLabel=s=>'VAT'+(s.rate==null?'':' ('+fmt(s.rate)+'%)');
 function status(x){

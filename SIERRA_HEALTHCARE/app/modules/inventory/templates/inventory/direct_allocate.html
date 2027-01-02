@@ -4,7 +4,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
-<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('inventory.pending_allocation') }}">← Back to Pending Allocation</a></nav>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary ar-back" href="{{ url_for('inventory.pending_allocation') }}">← Back to List</a></nav>
 
 <section class="panel form-panel" id="directAllocationPage" data-location-lookup-url="{{ location_lookup_url }}" data-required-qty="{{ batch.quantity }}">
   <div class="panel-head"><div><p class="eyebrow">Direct Stock Entry · Stage 2</p><h2>Allocate {{ batch.line.receipt.receipt_ref }} · {{ batch.batch }}</h2><p>{{ batch.line.item.item_code }} — {{ batch.line.item.item_name }} · {{ '{:,}'.format(batch.quantity) }} units. Allocate the full batch across one or more active Locations.</p></div></div>

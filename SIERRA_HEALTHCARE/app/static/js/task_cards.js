@@ -351,8 +351,8 @@ function paintReader(opts={}){
  const who=assignment(t);
  const idx=results.findIndex(x=>x.id===chosen)+(page-1)*prefs.size,total=totalRows;
  const step=!t.changes.length?null:t.s===0?['play','Start task',1]:t.s===1?['tick','Mark resolved',2]:['open','Reopen',0];
- $('detailTop').innerHTML=`<div class="barLine">
-  <div class="inline"><button class="iconBtn back" data-do="back" aria-label="Back to requests">${icon('back')}</button><span class="ref" id="taskRef">${esc(t.ref)}</span><button class="iconBtn copy" data-do="copy" title="Copy reference" aria-label="Copy reference">${icon('copy')}</button><span class="sep"></span>${t.former?'<span class="tag tone2 retired">Resolved — Reassigned</span>':tag(t.s,true)}</div>
+ $('detailTop').innerHTML=`<button type="button" id="taskBackToList" data-list-return="task" class="btn" data-do="back">${document.documentElement.lang==='ar'?'→ العودة إلى القائمة':'← Back to List'}</button><div class="barLine">
+  <div class="inline"><span class="ref" id="taskRef">${esc(t.ref)}</span><button class="iconBtn copy" data-do="copy" title="Copy reference" aria-label="Copy reference">${icon('copy')}</button><span class="sep"></span>${t.former?'<span class="tag tone2 retired">Resolved — Reassigned</span>':tag(t.s,true)}</div>
   <div class="detailActions"><span class="position">${idx+1} of ${total}</span>
    <button class="iconBtn" data-do="move" data-value="-1" aria-label="Previous task" title="Previous task" ${idx===0?'disabled':''}>${icon('prev')}</button>
    <button class="iconBtn" data-do="move" data-value="1" aria-label="Next task" title="Next task" ${idx+1===total?'disabled':''}>${icon('next')}</button>
@@ -557,6 +557,20 @@ function showModal(kind,title,ic,html,submit,focus,danger=false){
  ${submit?'<button type="button" class="btn" data-do="cancel">Cancel</button>':''}
  <button type="submit" id="submitEditor" class="btn ${danger?'danger':'primary'}">${submit||'Done'}</button>
  </div></form>`;
+ if(kind==='create'){
+  const row=document.createElement('div'),exit=document.createElement('button');
+  row.className='apex-task-return';exit.type='button';exit.className='btn';
+  row.append(exit);modal.prepend(row);
+  window.ApexListReturn.decorate(exit,'task','newTaskBackToList');
+  $('taskStage').dataset.taskEditor='create';
+  exit.onclick=async()=>{
+    if(pending||!modal.open)return;
+    const dirty=$('taskTitle').value||$('description').value||$('newDue').value||
+      $('newPriority').value!=='1'||pickState?.ids?.size||attachments?.hasDraftFiles();
+    if(dirty&&!window.confirm('Discard this unsaved task and return to the list?'))return;
+    if(!pending&&exit.isConnected){hideModal();back();}
+  };
+ }
  modal.showModal();
  if(focus)$(focus)?.focus({preventScroll:true});
  $('editor').onsubmit=submitEditor
@@ -566,6 +580,7 @@ function hideModal(saved=false){
  ++lookupVersion;
  if(modal.className==='create'&&!saved)attachments?.discard();
  if(modal.open)modal.close();
+ delete $('taskStage').dataset.taskEditor;
  modal.replaceChildren();pickState=null;pendingTransition=null;
  if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});previousFocus=null
 }

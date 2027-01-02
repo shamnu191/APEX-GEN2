@@ -1,3 +1,9 @@
+# APEX GEN2 0400 · Pallet capacity, ASN workbooks, register navigation and delivery photos
+
+See the [0400 operating guide and measured results](docs/RELEASE_0400.md). Use the existing DigitalOcean PRE_DEPLOY job before switching traffic. The only new schema change is an optional Healthcare item field. Leave both existing databases and the Sierra Life revision history in place.
+
+## Earlier releases
+
 # APEX GEN2 0399 · Attachment recovery and inventory navigation
 
 Read the [0399 operating guide and verification results](docs/RELEASE_0399.md). The existing PRE_DEPLOY job adds the Sierra Life invoice file link. Recovery starts after database readiness in each workspace and does not delete files from OneDrive.

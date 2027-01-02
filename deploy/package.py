@@ -10,6 +10,10 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0400.md',
+    'SIERRA_HEALTHCARE/app/modules/items/assets/Item_Master_Upload_0400.xlsx',
+    'SIERRA_HEALTHCARE/migrations/versions/20270101_0400_pallets.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20270101_0400_pallets.py',
     'SIERRA_HEALTHCARE/app/modules/damage_samples/permanent_uploads.py',
     'SIERRA_HEALTHCARE/app/modules/damage_samples/proofs.py',
     'SIERRA_HEALTHCARE/app/modules/damage_samples/shelf.py',
@@ -432,6 +436,7 @@ REQUIRED = {
 REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE','SIERRA_LIFE') for asset in (
     'static/js/warehouse_batch_split.js','static/css/warehouse_batch_split.css','static/js/phase5.js',
     'modules/warehouse_receipts/routes.py','modules/warehouse_receipts/services.py',
+    'static/js/list_return.js', 'static/css/list_return.css',
     'static/mobile/shell.css','static/mobile/shell.js','static/mobile/pocket.css',
     'static/mobile/pocket.js','static/mobile/workflows.css','static/mobile/workflows.js',
     'static/mobile/folio.js','static/mobile/folio.css','static/mobile/folio_panel.css',
@@ -482,7 +487,7 @@ def verify(folder):
     master = folder / 'SIERRA_HEALTHCARE/app/modules/delivery_requests/assets/ASN_Template(1).xlsx'
     if hashlib.sha256(master.read_bytes()).hexdigest() != '72f2571a57fab4290862f407d8e7cf743542331d7fecc34e9cd6cbbf3e0a23a5':
         raise ValueError('The original ASN Batches workbook is missing or changed.')
-    for asset in ('js/panel_resize.js', 'css/panel_resize.css','js/enter_search.js','css/enter_search.css'):
+    for asset in ('js/list_return.js', 'css/list_return.css', 'js/panel_resize.js', 'css/panel_resize.css','js/enter_search.js','css/enter_search.css'):
         if (folder/'SIERRA_HEALTHCARE/app/static'/asset).read_bytes() != (folder/'SIERRA_LIFE/app/static'/asset).read_bytes():
             raise ValueError('Inconsistent workspace control assets.')
 
@@ -525,9 +530,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0399_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0400_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0399_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0400_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

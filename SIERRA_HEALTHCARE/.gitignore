@@ -24,3 +24,4 @@ instance/
 **/playwright-report/
 **/test-results/
 *.trace
+!/app/modules/items/assets/Item_Master_Upload_0400.xlsx

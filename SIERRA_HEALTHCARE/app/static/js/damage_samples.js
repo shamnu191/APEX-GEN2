@@ -148,6 +148,7 @@
       if(part!==list)part.replaceChildren();
       part.hidden=part!==view;
     }
+    root.querySelector(':scope > header.sh-bar').hidden=view!==list;
     if(by('new'))by('new').hidden=view!==list;
     if(by('back'))by('back').hidden=view!==list;
     if(view===list)requestAnimationFrame(restoreScroll);
@@ -219,7 +220,9 @@
     if(refresh||!by('results').childElementCount){if(filters)load(page);else apply()}
   }
   function title(label){
-    return el('div','sh-bar',el('h2','',label),button('all','← Back to List',back,'btn-ghost'));
+    const exit=button('all','← Back to List',back,'btn-secondary');
+    window.ApexListReturn.decorate(exit,'damage');
+    return el('div','sh-heading',exit,el('h2','',label));
   }
   function lot(item){
     return note(desc(item.item_name,item.item_code+'  ·  '+item.receipt_ref),

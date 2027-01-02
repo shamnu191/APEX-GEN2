@@ -14,8 +14,9 @@
 <div id="ff-watch" data-live-url="{{url_for('flow.live_revision',view='finished')}}" data-revision="{{ff_version('finished')}}">
 {% if selected %}
 {% set row=selected %}
+<a id="ff-finished-back" data-list-return="factory" data-page-info-keep class="ff-secondary" href="{{link(batch_id=none,source_page=none,source_size=none)}}#ff-lot-{{row.id}}">{{tr('← Back to List','العودة إلى القائمة →')}}</a>
 <section class="ff-card" id="ff-finished-detail-{{row.id}}" data-finished-batch="{{row.id}}">
-  <header class="ff-toolbar"><div class="finished-title"><h3>{{row.item}}</h3><small>{{row.item_code}} · {{row.unit}} · {{row.line}}</small></div><span id="ff-finished-status-{{row.id}}" class="ff-badge {{row.color}}">{{row.status}}</span><a id="ff-finished-back" class="ff-secondary" href="{{link(batch_id=none,source_page=none,source_size=none)}}#ff-lot-{{row.id}}">{{tr('Back to list','العودة للقائمة')}}</a></header>
+  <header class="ff-toolbar"><div class="finished-title"><h3>{{row.item}}</h3><small>{{row.item_code}} · {{row.unit}} · {{row.line}}</small></div><span id="ff-finished-status-{{row.id}}" class="ff-badge {{row.color}}">{{row.status}}</span></header>
   <dl class="finished-identities" id="ff-finished-identities-{{row.id}}">
     {% for key,en,ar,value in [('production','Production Reference','مرجع الإنتاج',row.production_ref),('order','Sales Order Reference','مرجع أمر البيع',row.sales_order_ref),('po','Sales PO Reference','مرجع طلب البيع',row.sales_po_ref),('batch','Batch Number','رقم الدفعة',row.batch),('mfg','Manufacturing Date','تاريخ التصنيع',row.mfg|business_date),('exp','Expiry Date','تاريخ الانتهاء',row.exp|business_date)] %}<div id="ff-finished-{{key}}-{{row.id}}"><dt>{{tr(en,ar)}}</dt><dd><bdi>{{value or '—'}}</bdi>{% if key=='order' and row.order_count>1 %}<small> + {{row.order_count-1}}</small>{% elif key=='po' and row.po_count>1 %}<small> + {{row.po_count-1}}</small>{% endif %}</dd></div>{% endfor %}
   </dl>

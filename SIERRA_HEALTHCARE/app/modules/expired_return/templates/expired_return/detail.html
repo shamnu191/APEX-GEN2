@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ record.return_ref }} | Expired Return{% endblock %}
 {% block content %}
-<section class="er-page internal-detail-page"><a class="btn btn-secondary" href="{{ url_for('expired_return.index') }}">← Back to Expired Return</a>
+<section class="er-page internal-detail-page"><a data-list-exit class="btn btn-secondary" href="{{ url_for('expired_return.index') }}">← Back to List</a>
 <header class="er-heading"><div><p class="text-muted">Sierra Healthcare · Inventory · Expired Return</p><h1>{{ record.return_ref }}</h1><p>Received {{ record.received_at|business_datetime }} by {{ record.receiver.username }}</p></div></header>
 <section class="panel er-grid"><div><small>Customer</small><strong>{{ record.customer_name }}</strong></div><div><small>Area</small><strong>{{ record.area.name }}</strong></div><div><small>PO Number</small><strong>{{ record.po_number or '—' }}</strong><small>{{ 'Linked Sales PO · Record #' ~ record.operations_order_id if record.operations_order_id else 'No linked Sales PO' }}</small></div><div><small>Remarks</small>{{ record.remarks or '—' }}</div></section>
 {% for line in record.lines %}{% set lot=line.receipt %}{% set current=snapshots.get(lot.id,{}) %}

@@ -47,7 +47,7 @@
 
 {% block content %}
 {% if full_view %}
-<div class="operations-fullscreen-shell">
+<div class="operations-fullscreen-shell" data-list-skip>
   <div class="ops-fullscreen-topbar">
     <a class="btn btn-secondary ops-fullscreen-control" href="{{ url_for('operations.order_tracking', **request.args.to_dict()) }}">← Back</a>
   <button type="button" class="btn btn-secondary btn-small" data-apply-ops-filters>Apply Column Filters</button>

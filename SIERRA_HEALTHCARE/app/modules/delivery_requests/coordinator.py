@@ -292,11 +292,26 @@ def _history(rid, task_id):
         answered=to_business_tz(task.answered_at).strftime('%d-%m-%Y %H:%M')))
 
 
-def _load(rid, lock=False):
-    stmt = select(D).where(D.id == rid, pending_scope(current_user)).options(
-        selectinload(D.lines).joinedload(L.item),
-        selectinload(D.lines).joinedload(L.operations_entry).joinedload(Entry.order),
-        joinedload(D.requested_by).lazyload('*'), joinedload(D.asn_task))
+def _load(rid, lock=False, *, exporting=False):
+    stmt = select(D).where(D.id == rid, pending_scope(current_user)).options(joinedload(D.asn_task))
+    if exporting:
+        # The signed scope, original quantities and permanent references are all
+        # we need. Do not hydrate entire orders or load a requester for Excel.
+        from sqlalchemy.orm import load_only
+        from ..items.models import Item
+        from ..item_types.models import ItemType
+        lines = selectinload(D.lines).load_only(L.id, L.delivery_request_id, L.operations_entry_id,
+                                                L.item_id, L.requested_qty, L.celiac_uom)
+        stmt = stmt.options(
+            load_only(D.id, D.request_ref, D.workflow_cycle, D.updated_at),
+            lines.joinedload(L.item).load_only(Item.id, Item.pallet_capacity, Item.stock_uom)
+                 .joinedload(Item.item_type_master).load_only(ItemType.raw_material),
+            lines.joinedload(L.operations_entry).load_only(Entry.id, Entry.item_id, Entry.line_number)
+                 .joinedload(Entry.order).load_only(PO.external_po_number))
+    else:
+        stmt = stmt.options(selectinload(D.lines).joinedload(L.item),
+            selectinload(D.lines).joinedload(L.operations_entry).joinedload(Entry.order),
+            joinedload(D.requested_by).lazyload('*'))
     if lock:
         stmt = stmt.with_for_update(of=D).execution_options(populate_existing=True)
     row = db.session.scalar(stmt)
@@ -452,7 +467,7 @@ def asn_excel():
         rows = downloads.historical_rows(task,current_user)
     elif status == 'Pending':
         # The signed version also binds an older open tab to this user and cycle.
-        row = _load(rid)
+        row = _load(rid, exporting=True)
         _check(row, data.get('version'))
         if ((task_id is not None and row.asn_task.id != task_id)
                 or (cycle is not None and row.workflow_cycle != cycle)):

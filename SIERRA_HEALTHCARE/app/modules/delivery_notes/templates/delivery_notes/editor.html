@@ -4,7 +4,7 @@
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/invoice_manual_0259.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_notes_0264.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_notes_0273.css') }}">{% endblock %}
 {% block content %}
 <div id="dnEditorWorkspace" class="internal-detail-page dn-workspace dn-flow">
-<nav class="internal-detail-nav"><a id="dnEditorBack" class="btn btn-secondary" href="{{ config.urls.home }}{% if amending %}?selected={{ config.note.id }}{% endif %}">← Back to Delivery Notes</a></nav>
+<nav class="internal-detail-nav"><a data-list-exit id="dnEditorBack" class="btn btn-secondary" href="{{ config.urls.home }}{% if amending %}?selected={{ config.note.id }}{% endif %}">← Back to List</a></nav>
 <div class="hero-strip"><div><strong>{{ 'Amend Delivery Note Items' if amending else 'Create Delivery Note' }}</strong><p>{{ config.note.note_ref if amending else 'Choose the delivery source, add the required items, then confirm.' }}</p></div><span class="phase-tag">DELIVERY NOTE</span></div>
 <form id="dnEditor" class="invoice-entry-page" novalidate>
 <ol id="dnEditorStepper" class="invoice-stepper" aria-label="Delivery Note steps"><li id="dnStep1" class="is-current" aria-current="step"><span class="invoice-step-number">1</span><span>Creation Method</span></li><li id="dnStep2"><span class="invoice-step-number">2</span><span>Delivery Details &amp; Items</span></li><li id="dnStep3"><span class="invoice-step-number">3</span><span>Review &amp; Confirm</span></li></ol>

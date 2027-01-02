@@ -24,6 +24,7 @@ class Item(db.Model):
     nupco_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     nupco_shared_code = db.Column(String(64))
     pack_size = db.Column(String(100))
+    pallet_capacity = db.Column(Numeric(24, 9), nullable=True)
     product_net_weight = db.Column(Numeric(24, 9))
     barcode = db.Column(String(128))
     sfda = db.Column(String(160))

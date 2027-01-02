@@ -3,10 +3,10 @@
 
 {% block title %}Edit / Add Sales PO · Operations · {{ app_name }}{% endblock %}
 {% block page_heading %}Edit / Add Sales PO{% endblock %}
-{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('operations.order_tracking') }}">← Back to Sales Orders</a></nav>
+{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"></nav>
 <section class="ops-entry-page-head">
   <div>
-    <a class="btn btn-secondary ops-entry-back-button" href="{{ url_for('operations.order_tracking') }}" data-ops-entry-back>← Back</a>
+    <a data-list-exit class="btn btn-secondary ops-entry-back-button" href="{{ url_for('operations.order_tracking') }}" data-ops-entry-back>← Back to List</a>
     <span class="phase-tag">OPERATIONS</span>
     <div><h2>{{ "Edit Sales PO" if selected_po else "Request to Add PO" if sales_restricted else "Add Sales PO" }}</h2><p>{% if sales_restricted %}Enter new PO lines for Admin approval. Pending requests do not change Sales Orders or stock. Save permitted existing-line edits separately.{% else %}Edit classifications and prices directly on the PO lines. More Details retains secondary information.{% endif %}</p></div>
   </div>

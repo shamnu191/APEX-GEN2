@@ -6,7 +6,7 @@
 {% from 'inventory/_placement_item.html' import placement_item, lot_fields, quantity %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0326-placement">
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0326-placement" defer></script>
-<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('inventory.pending_allocation') }}">← Back to Pending Allocation</a></nav>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary ar-back" href="{{ url_for('inventory.pending_allocation') }}">← Back to List</a></nav>
 
 <section class="panel form-panel pending-line-allocation" id="pendingLineAllocationPage"
   data-submit-url="{{ url_for('inventory.allocate_pending_line', line_id=line.id) }}"
@@ -16,7 +16,7 @@
   data-raw-material="{{ 1 if raw_material else 0 }}"
   data-placement-warehouse-id="{{ placement_warehouse_id or '' }}"
   data-mfg-max="{{ mfg_max }}" data-exp-min="{{ exp_min }}">
-  <div class="panel-head"><div><p class="eyebrow">Warehouse · Pending Allocation</p><h2>Batch & Location Allocation</h2><p>{% if inbound.source_type in ['PURCHASE','FACTORY','RAW_TRANSFER'] and existing_batches %}{% if inbound.source_type=='FACTORY' %}Quality-released stock is ready for placement. Choose the destination warehouse and locations. Batch identity and the original stock receipt are preserved.{% else %}Good stock is already at the Warehouse Unallocated position. Place all or part of the physical balance. Reservations move with the stock.{% endif %}{% else %}Batch total must exactly equal the received Good Quantity. Each Batch may be split across multiple Locations.{% endif %}</p></div><a class="btn btn-ghost" href="{{ url_for('inventory.pending_allocation') }}">Back</a></div>
+  <div class="panel-head"><div><p class="eyebrow">Warehouse · Pending Allocation</p><h2>Batch & Location Allocation</h2><p>{% if inbound.source_type in ['PURCHASE','FACTORY','RAW_TRANSFER'] and existing_batches %}{% if inbound.source_type=='FACTORY' %}Quality-released stock is ready for placement. Choose the destination warehouse and locations. Batch identity and the original stock receipt are preserved.{% else %}Good stock is already at the Warehouse Unallocated position. Place all or part of the physical balance. Reservations move with the stock.{% endif %}{% else %}Batch total must exactly equal the received Good Quantity. Each Batch may be split across multiple Locations.{% endif %}</p></div></div>
 
   {{ placement_item(line, placement_details[line.id]) }}
 

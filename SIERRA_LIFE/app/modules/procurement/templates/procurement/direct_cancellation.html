@@ -3,7 +3,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
-<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('procurement.open_orders') }}">← Back to Open Orders</a></nav>
+<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary ar-back" href="{{ url_for('procurement.open_orders', open=po.id) }}">← Back to List</a></nav>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">OPEN ORDERS</span><div><h2>Procurement Cancellation</h2><p>Select the Product quantity Procurement is cancelling directly. This is not Requester Cancellation Review.</p></div></div></section>
 <section class="panel requester-cancel-panel procurement-direct-cancel-page" id="procurementDirectCancellationPanel" data-submit-url="{{ status.direct_cancel_url }}" data-return-url="{{ url_for('procurement.open_orders', open=po.id) }}">
@@ -21,7 +21,7 @@
   {% endfor %}
   </tbody></table></div>
   <div class="procurement-direct-single-line-note">Procurement direct cancellation currently records one Product line per cancellation action. The existing cancellation service and approval formula are unchanged.</div>
-  <div class="transfer-step-actions requester-cancel-actions"><a class="btn btn-ghost" href="{{ url_for('procurement.open_orders', open=po.id) }}">Back</a><button class="btn btn-danger" type="button" id="submitProcurementDirectCancellation" disabled>Confirm Cancellation</button></div>
+  <div class="transfer-step-actions requester-cancel-actions"><button class="btn btn-danger" type="button" id="submitProcurementDirectCancellation" disabled>Confirm Cancellation</button></div>
 </section>
 
 </div>

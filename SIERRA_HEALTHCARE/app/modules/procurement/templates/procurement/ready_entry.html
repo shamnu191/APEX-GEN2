@@ -1,7 +1,7 @@
 {% extends 'procurement/ready_base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}{{ entry.ready_ref }} · Ready Item · {{ app_name }}{% endblock %}
-{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a class="btn btn-secondary" href="{{ url_for('ready_to_ship.list_ready') }}">← Back to Ready to Ship</a></nav>
+{% block content %}<div class="internal-detail-page"><nav class="internal-detail-nav" aria-label="Record navigation"><a data-list-exit class="btn btn-secondary" href="{{ url_for('ready_to_ship.list_ready') }}">← Back to List</a></nav>
 {% set deleting = entry.can_delete %}
 {% set actionable = ready_permissions.release and (entry.can_delete or entry.can_release) %}
 <section class="hero-strip"><div><span class="phase-tag">PROCUREMENT · READY TO SHIP</span><div><h2>{{ entry.ready_ref }}</h2><p><strong class="mono">{{ entry.po_ref }}</strong> · PO Line {{ entry.line_number }} · {{ entry.supplier_name }}</p></div></div><a class="btn btn-secondary" href="{{ url_for('ready_to_ship.list_ready') }}">Ready to Ship</a></section>

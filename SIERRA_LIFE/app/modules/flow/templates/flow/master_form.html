@@ -45,7 +45,7 @@
 {% block flow %}
 <section class="ff-card ff-register" data-master-editor id="ff-master-{{kind}}-{{key}}">
   <div class="ff-toolbar">
-    <a id="ff-back-to-master" class="ff-secondary" href="{{home}}">{{'→' if rtl else '←'}} {{title}}</a>
+    <a {% if request.headers.get('X-Apex-Material')!='window' %}data-list-return="factory" data-page-info-keep {% endif %}id="ff-back-to-master" class="ff-secondary" href="{{home}}">{{'→' if rtl else '←'}} {{title}}</a>
     <h2 id="ff-master-title" style="margin-inline-end:auto" dir="auto">{% if fg %}<bdi id="ff-name">{{item.item_name}}</bdi>{% else %}{{tr('Edit material','تعديل المادة') if item else tr('New material','مادة جديدة')}}{% endif %}</h2>
     {% if item %}<span class="ff-badge">{{item.item_ref}}</span>{% endif %}
     {% if selected %}<span class="ff-badge {{'ff-ok' if selected.status=='APPROVED' else 'ff-warn'}}">{{tr('BOM','قائمة المواد')}} {{selected.version}} · {{tr('Approved','معتمد') if selected.status=='APPROVED' else tr('Draft','مسودة') if selected.status=='DRAFT' else tr('Retired','مؤرشف')}}</span>{% endif %}

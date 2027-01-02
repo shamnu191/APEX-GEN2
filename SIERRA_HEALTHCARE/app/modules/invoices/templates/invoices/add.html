@@ -5,7 +5,7 @@
 {% block extra_head %}{% if request.args.get('embedded') == '1' %}<style>.internal-detail-nav,[data-page-navigation],.ref-skip-link{display:none!important}.content-wrap{padding:14px!important}.app-shell{min-height:0!important}</style>{% endif %}<link rel="stylesheet" href="{{ url_for('static', filename='css/invoice_manual_0259.css') }}?v=0320">{% endblock %}
 {% block content %}
 <div class="internal-detail-page">
-  <nav class="internal-detail-nav" aria-label="Record navigation"><a id="invoiceBack" class="btn btn-secondary" href="{{ url_for('invoices.invoice_details', invoice_id=amend_invoice_id) if amending else url_for('invoices.list_invoices') }}">← {{ 'Back to Invoice' if amending else 'Back to Invoices' }}</a></nav>
+  <nav class="internal-detail-nav" aria-label="Record navigation"><a {% if not amending %}data-list-exit {% endif %}id="invoiceBack" class="btn btn-secondary" href="{{ url_for('invoices.invoice_details', invoice_id=amend_invoice_id) if amending else url_for('invoices.list_invoices') }}">← {{ 'Back to Invoice' if amending else 'Back to Invoices' }}</a></nav>
   <div class="hero-strip"><div><span class="status-dot"></span><strong>{{ 'Amend Invoice' if amending else 'Create Invoice' }}</strong><p>{{ 'Adjust the Invoice Number, Sales PO or items, then review and confirm your amendment.' if amending else 'Enter Invoice Details first, select a Sales PO and its lines, then review APEX financial totals.' }}</p></div><span class="phase-tag">INVOICE</span></div>
   <form id="invoiceAddPage" class="invoice-entry-page" novalidate
     data-mode="{{ 'amend' if amending else 'create' }}" data-embedded="{{ '1' if request.args.get('embedded') == '1' else '0' }}"
