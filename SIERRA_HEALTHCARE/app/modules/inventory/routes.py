@@ -686,7 +686,7 @@ def export_inventory_summary():
 
     from .queries import summary_receipts_for_export
     from itertools import chain
-    child_rows = db.session.execute(summary_receipts_for_export(stmt,filters)
+    child_rows = db.session.execute(summary_receipts_for_export(stmt, filters, booked_user=current_user if can_view_booked else None)
                                     .execution_options(yield_per=500))
     first = next(child_rows,None)
     sheets = [dict(name="Inventory Summary", headers=["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE",
@@ -694,15 +694,16 @@ def export_inventory_summary():
         rows=export_rows(),total_columns=["ON HAND QUANTITY", "AVAILABLE QUANTITY", "HELD STOCK"] + (["BOOKED QUANTITY", "SALES PO ON HOLD QUANTITY"] if can_view_booked else []))]
     if first is not None:
         sheets.append(dict(name="Flavour Stock",headers=["BASE ITEM CODE","ITEM CODE","ITEM NAME",
-            "FLAVOUR","RECEIPT","BATCH","MFG DATE","EXP DATE","ON HAND QUANTITY","AVAILABLE QUANTITY",
-            "NUPCO CODE","NUPCO TRADE CODE","STOCK UOM","RECEIPT ID"],
-            rows=((*row[:-2],stock_unit_caption(row.stock_uom) if row.stock_uom else "",row[-1])
+            "FLAVOUR","BATCH","MFG DATE","EXP DATE","ON HAND QUANTITY","BOOKED QUANTITY",
+            "HELD STOCK","AVAILABLE QUANTITY","NUPCO CODE","NUPCO TRADE CODE","STOCK UOM"],
+            rows=((*row[:-1],stock_unit_caption(row.stock_uom) if row.stock_uom else "")
                   for row in chain([first],child_rows)),
-            total_columns=["ON HAND QUANTITY","AVAILABLE QUANTITY"]))
+            total_columns=["ON HAND QUANTITY","HELD STOCK","AVAILABLE QUANTITY"] +
+                          (["BOOKED QUANTITY"] if can_view_booked else [])))
     output = xlsx_multi_sheet_response_bytes(sheets,
         report_name="Inventory Summary",
         filters={
-            "Item Search": filters["search"] or "All",
+            "Item Search": "Filtered" if re.search(r"\b(?:INT|INV)-", filters["search"], re.I) else filters["search"] or "All",
             "Warehouse": filters["warehouse_id"] or "All",
             "Supplier": filters["supplier_id"] or "All",
             "Item Type": filters["item_type_id"] or "All",
@@ -740,7 +741,8 @@ def inventory_summary_details(item_id: int):
         filters["sfda_status"] = ""
     if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
         filters["flag_status"] = ""
-    item = db.session.scalar(select(Item).where(Item.id == item_id, products.item_scope(current_user)))
+    item = db.session.execute(select(Item.id, Item.item_code, Item.item_name, Item.stock_uom)
+        .where(Item.id == item_id, products.item_scope(current_user))).one_or_none()
     if item is None:
         abort(404)
     endpoint = 'inventory.inventory_summary_details'
@@ -748,24 +750,28 @@ def inventory_summary_details(item_id: int):
     stock_url = url_for(endpoint, item_id=item_id, **{**query, '_stock':'1', '_detail_page':1})
     operations_visible = module_permissions(current_user, "operations_order_tracking").view
     exact = lambda value: str(int(value or 0))
-    metrics = {'visible':False, 'booked_qty':None, 'on_hold_qty':None}
+    metrics = {'visible':bool(operations_visible), 'booked_qty':None, 'on_hold_qty':None}
     summary_rows = []
     # The parent preview owns PO metrics. Expanding each subgroup needs only its own rows.
-    if operations_visible and '_flavour' not in request.args:
+    expanding = '_batch_id' in request.args
+    choosing = request.args.get('_sources') == '1'
+    if operations_visible and not expanding and '_flavour' not in request.args:
         commitments = db.session.execute(inventory_summary_item_commitments_statement(item_id, current_user)).one()
         metrics = {'visible':True, 'booked_qty':exact(commitments.booked_qty),
                    'on_hold_qty':exact(commitments.on_hold_qty)}
     base = dict(ok=True, item_id=str(item.id), item_code=item.item_code,
                 item_name=item.item_name, metrics=metrics, summary_rows=summary_rows,
                 hierarchy='batch', stock_url=stock_url)
-    base.update(workspace='healthcare',other_stock_units=bool(conflicts([item_id])),
+    base.update(workspace='healthcare',other_stock_units=not expanding and bool(conflicts([item_id])),
         unit=fs.label(item.stock_uom) if item.stock_uom else '')
     assignable = set()
     scoped = {k:v for k,v in filters.items() if k not in {'sort','direction','qty_metric','qty_compare','qty_value'}}
     flavour = request.args.get('_flavour',type=int)
     if '_flavour' in request.args and (flavour is None or flavour<0 or flavour>=2**63):
         abort(400)
-    if flavour is None and '_batch_id' not in request.args:
+    if choosing and (not expanding or flavour != 0 or not fs.may_assign()):
+        abort(403)
+    if flavour is None and not expanding:
         base.update(fs.describe(item,query,scoped))
         if base.get('flavour_groups'):
             return jsonify(**base,rows=[],stock_deferred=True)
@@ -777,7 +783,7 @@ def inventory_summary_details(item_id: int):
         display=next((f for f in options if f.id==flavour),None)
         base.update(flavour_name=display.name if display else 'Unassigned Flavour',
             flavour_code=display.code if display else '',unit=fs.label(item.stock_uom) if item.stock_uom else '')
-        if (not flavour and '_batch_id' not in request.args and any(f.is_active for f in options)
+        if (not flavour and (not expanding or choosing) and any(f.is_active for f in options)
                 and fs.may_assign()):
             assignable = set(db.session.scalars(select(Item.id).where(
                 Item.id.in_({f.item_id for f in options if f.is_active}), fs.item_scope(current_user))))
@@ -786,23 +792,19 @@ def inventory_summary_details(item_id: int):
         return jsonify(**base, rows=[], stock_deferred=True)
     # Expansion is anchored by a real receipt ID, never a client batch name.
     anchor = request.args.get('_batch_id', type=int)
-    identity = None
-    if '_batch_id' in request.args:
-        if not anchor or anchor < 1 or anchor > 9223372036854775807:
-            abort(400)
-        selected = db.session.execute(select(InventoryReceipt.batch, InventoryReceipt.mfg_date,
-                                             InventoryReceipt.exp_date).where(
-            InventoryReceipt.id == anchor, InventoryReceipt.item_id.in_(products.members([item_id])))).one_or_none()
-        if selected is None:
-            abort(404)
-        identity = tuple(selected)
-    scoped = {k:v for k,v in filters.items() if k not in {'sort','direction','qty_metric','qty_compare','qty_value'}}
+    if expanding and (not anchor or anchor < 1 or anchor > 9223372036854775807):
+        abort(400)
+    if choosing and not assignable:
+        abort(403)
     statement = inventory_summary_detail_statement(item_id, **scoped,
-        booked_user=current_user if operations_visible else None, include_booked=operations_visible,
-        batch_identity=identity, include_lot_references=bool(identity), exact_positions=bool(identity), group_batches=identity is None,
-        flavour_group=flavour,receipt_key=anchor)
-    grouped = statement
-    selected_rows, page = read_page(db.session, grouped, request.args, location=identity is not None)
+        booked_user=current_user if operations_visible else None, include_booked=operations_visible and not choosing,
+        group_batches=not expanding or choosing, flavour_group=flavour, receipt_key=anchor,
+        reconcile=not expanding and flavour is None,
+        assignable_items=assignable if not expanding else (),
+        assignment_sources=assignable if choosing else None)
+    selected_rows, page = read_page(db.session, statement, request.args, location=expanding and not choosing)
+    if expanding and not selected_rows:
+        abort(404)
     rows = []
     for record in selected_rows:
         row = dict(id=str(record['position_id']), receipt_id=str(record['receipt_id']),
@@ -812,39 +814,46 @@ def inventory_summary_details(item_id: int):
         row.update(available_qty=exact(record['available_qty']), held_stock=exact(record['held_stock']),
                    booked_qty=exact(record['booked_qty']) if operations_visible else None,
                    on_hold_qty=exact(record['on_hold_qty']) if operations_visible else None)
-        row.update(source_item_id=str(record['source_item_id']),source_code=record['source_code'],
-                   nupco_code=record['nupco_code'],shared_code=record['nupco_shared_code'],
-                   stock_uom=fs.label(record['stock_uom']) if record['stock_uom'] else '')
-        if identity is None:
-            row.update(reference=record['reference'])
+        row['stock_uom'] = fs.label(record['stock_uom']) if record['stock_uom'] else ''
+        if record['receipt_count'] == 1:
+            row['source_item_id'] = str(record['source_item_id'])
             if record['source_item_id'] in assignable:
-                row['assign_url']=url_for('inventory.assign_flavour',
-                    item_id=record['source_item_id'],receipt_id=record['receipt_id'])
+                row['assign_url'] = url_for('inventory.assign_flavour',
+                    item_id=record['source_item_id'], receipt_id=record['receipt_id'])
+        if choosing:
+            row.update(source_code=record['source_code'], received=format_business_datetime(record['created_at']))
+        elif not expanding:
+            params = {**query, '_stock':'1', '_batch_id':row['receipt_id'],
+                      '_location_page':1, '_detail_size':page['per_page']}
             row.update(location_count=int(record['location_count']),
-                       locations_url=url_for(endpoint, item_id=item_id,
-                           **{**query, '_stock':'1', '_batch_id':row['receipt_id'],
-                              '_location_page':1, '_detail_size':page['per_page']}))
+                       locations_url=url_for(endpoint, item_id=item_id, **params))
+            if record['receipt_count'] > 1 and record.get('can_assign'):
+                row['sources_url'] = url_for(endpoint, item_id=item_id,
+                    **{**params, '_sources':'1', '_detail_page':1, '_detail_size':10})
         else:
             row.update(location_id=str(record['location_id']), warehouse=record['warehouse_code'] or '',
                        location=format_location_display(record['warehouse_code'] or record['main_location'],
                            record['rack'], record['level'], location_kind=record['location_kind'],
                            aisle_name=record['aisle_name']))
-            row['inventory_lots'] = list(record.get('inventory_lots') or [])
         rows.append(row)
-    if operations_visible and identity is None and flavour is None:
-        assigned = db.session.execute(inventory_summary_position_commitment_totals_statement(item_id, current_user)).one()
+    if operations_visible and not expanding and flavour is None:
         booked_total, hold_total = int(commitments.booked_qty or 0), int(commitments.on_hold_qty or 0)
-        assigned_booked, assigned_hold = int(assigned.booked_qty or 0), int(assigned.on_hold_qty or 0)
+        if selected_rows:
+            assigned_booked = int(selected_rows[0]['_assigned_booked'])
+            assigned_hold = int(selected_rows[0]['_assigned_hold'])
+        else:
+            assigned = db.session.execute(inventory_summary_position_commitment_totals_statement(item_id, current_user)).one()
+            assigned_booked, assigned_hold = int(assigned.booked_qty or 0), int(assigned.on_hold_qty or 0)
         for kind, label, booked, hold in (
             ('outside_filters', 'Outside Current Stock View', max(0, assigned_booked-int(page['booked'])), max(0, assigned_hold-int(page['hold']))),
             ('unassigned', 'Not Yet Assigned', max(0, booked_total-assigned_booked), max(0, hold_total-assigned_hold))):
             if booked or hold:
                 summary_rows.append(dict(kind=kind, label=label, booked_qty=str(booked), on_hold_qty=str(hold)))
         metrics['reconciliation_issue'] = assigned_booked > booked_total or assigned_hold > hold_total
-    page_key = '_location_page' if identity is not None else '_detail_page'
+    page_key = '_location_page' if expanding and not choosing else '_detail_page'
     def page_url(number):
         return url_for(endpoint, item_id=item_id, **{**query, '_stock':'1', page_key:number, '_detail_size':page['per_page']})
-    return jsonify(**{**base, 'hierarchy':'locations' if identity is not None else 'batch'},
+    return jsonify(**{**base, 'hierarchy':'sources' if choosing else 'locations' if expanding else 'batch'},
         batch_id=str(anchor) if anchor else None, rows=rows, total=page['total'],
         page=page['page'], per_page=page['per_page'], pages=page['pages'],
         page_url=page_url(1), next_url=page_url(page['page']+1) if page['page'] < page['pages'] else None,

@@ -1,3 +1,7 @@
+# APEX GEN2 0402 · Inventory Summary and navigation
+
+See the [0402 inventory and deployment checks](docs/RELEASE_0402.md) and [browser results](docs/NAVIGATION_0402.md). Use the existing App Spec and paired PRE_DEPLOY job. Both database histories are unchanged from 0401.
+
 # APEX GEN2 0401 · Stock across commercial codes and submodule loading
 
 See the [0401 operating guide and verification results](docs/RELEASE_0401.md) and [browser measurements](docs/NAVIGATION_0401.md). Continue using the paired DigitalOcean PRE_DEPLOY job and the current App Spec. The job prepares a concurrent Healthcare lookup index. Both Alembic histories, databases and existing data stay in place.

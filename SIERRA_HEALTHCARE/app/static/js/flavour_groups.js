@@ -27,6 +27,28 @@ window.ApexFlavourGroups=function(host,initial,signal){
  signal?.addEventListener('abort',()=>context.abort(),{once:true});
  context.signal.addEventListener('abort',()=>dialog?.remove(),{once:true});
  host.classList.add('stock-flavours');
+ // A group is a read model. Ask for a specific authorized source before
+ // opening the existing review, which rechecks live positions on confirmation.
+ async function choose(row,notice,area,link=row.sources_url){
+   const turn=String(Number(area.dataset.turn||0)+1);
+   area.dataset.turn=turn;
+   area.textContent='Loading receipts…';
+   try{
+    const page=await api(link,context.signal);
+    if(!alive()||!area.isConnected||area.dataset.turn!==turn)return;
+    if(page.hierarchy!=='sources'||page.batch_id!==row.receipt_id)throw Error('Refresh the selected batch.');
+    area.textContent='Select a receipt to review its locations and assign a flavour.';
+    for(const source of page.rows){
+     const button=document.createElement('button');
+     button.id=id+'-source-'+source.receipt_id;
+     button.type='button';button.className='btn btn-secondary';
+     button.textContent=[source.source_code,source.received,qty(source.qty)+' '+source.stock_uom].filter(Boolean).join(' · ');
+     button.onclick=()=>assign(source,notice);
+     area.append(button);
+    }
+    pager(area,page,url=>choose(row,notice,area,url));
+   }catch(e){if(alive()&&area.dataset.turn===turn)area.textContent=e.message;}
+ }
  async function assign(row,notice){
    if(dialog)return;
    const pop=document.createElement('dialog');dialog=pop;pop.className='stock-assignment';pop.id=id+'-assign-'+row.receipt_id;
@@ -39,7 +61,7 @@ window.ApexFlavourGroups=function(host,initial,signal){
    try{
     const info=await api(row.assign_url,context.signal);
     if(dialog!==pop||!alive()||info.receipt!==row.receipt_id){pop.close();return;}
-    pop.innerHTML='<h3>Assign Flavour</h3><b>'+esc(info.item)+' · '+esc(info.code)+'</b><p>'+esc(info.reference)+' · Batch '+esc(info.batch)+' · '+qty(info.quantity)+' '+esc(info.unit)+'</p>'+
+    pop.innerHTML='<h3>Assign Flavour</h3><b>'+esc(info.item)+' · '+esc(info.code)+'</b><p>Batch '+esc(info.batch)+' · '+qty(info.quantity)+' '+esc(info.unit)+'</p>'+
       info.locations.map(x=>'<div class="fg-line"><span>'+esc(x.warehouse)+' · '+esc(x.location)+'</span><b>'+qty(x.quantity)+' '+esc(info.unit)+'</b></div>').join('')+
       '<label>Flavour<select id="'+pop.id+'-choice"><option value="">Select a flavour</option>'+info.flavours.map(f=>'<option value="'+esc(f.id)+'">'+esc(f.name)+' · '+esc(f.code)+'</option>').join('')+
       '</select></label><p role="alert"></p><footer><button type="button" class="btn btn-secondary">Cancel</button><button type="button" class="btn btn-primary" disabled>Confirm</button></footer>';
@@ -97,22 +119,21 @@ window.ApexFlavourGroups=function(host,initial,signal){
      if(!alive()||rev!==revision||turn!==latest)return;
      if(result.item_id!==data.item_id||String(result.flavour_id)!==group.id)throw Error('The selected item changed.');
      loaded=true;opened.set(group.id,url);
-     const unit=esc(group.unit);
-     area.innerHTML=result.rows.map(r=>'<article id="'+section.id+'-receipt-'+esc(r.receipt_id)+'"><div class="fg-line"><b>Batch '+esc(r.batch)+'</b><b>'+qty(r.qty)+' '+unit+'</b></div>'+
-      '<small>'+esc([r.reference,r.source_code,r.shared_code,r.nupco_code].filter(Boolean).join(' · '))+' · MFG '+date(r.mfg_date)+' · EXP '+date(r.exp_date)+'</small>'+
+     area.innerHTML=result.rows.map(r=>'<article id="'+section.id+'-receipt-'+esc(r.receipt_id)+'"><div class="fg-line"><b>'+esc(r.batch)+'</b><b>'+qty(r.qty)+' '+esc(r.stock_uom||group.unit)+'</b></div>'+
+      '<small>MFG '+date(r.mfg_date)+' · EXP '+date(r.exp_date)+'</small>'+
       '<div class="fg-line"><span>Available '+qty(r.available_qty)+' · Held '+qty(r.held_stock)+(r.booked_qty!=null?' · Booked '+qty(r.booked_qty):'')+'</span>'+
-      (r.assign_url?'<button class="btn btn-secondary" id="'+section.id+'-assign-'+esc(r.receipt_id)+'" type="button" data-fg-assign>Assign Flavour</button>':'')+'</div>'+
-      '<details><summary>Locations · '+qty(r.location_count)+'</summary><div></div></details></article>').join('')||'<p>No matching batches.</p>';
+      (r.assign_url||r.sources_url?'<button class="btn btn-secondary" id="'+section.id+'-assign-'+esc(r.receipt_id)+'" type="button" data-fg-assign>Assign Flavour</button>':'')+'</div>'+
+      '<div data-fg-sources></div><details><summary>Locations · '+qty(r.location_count)+'</summary><div></div></details></article>').join('')||'<p>No matching batches.</p>';
      result.rows.forEach(r=>{
       const card=area.querySelector('#'+section.id+'-receipt-'+CSS.escape(r.receipt_id)),places=card.querySelector('details');
-      const action=card.querySelector('[data-fg-assign]');if(action)action.onclick=()=>assign(r,status);
+      const action=card.querySelector('[data-fg-assign]');if(action)action.onclick=()=>r.sources_url?choose(r,status,card.querySelector('[data-fg-sources]')):assign(r,status);
       let fetched=false;
       async function locations(link){
        const out=places.lastElementChild;out.textContent='Loading locations…';
        try{
         const rows=await api(link,context.signal);
         if(!alive()||rows.batch_id!==r.receipt_id||!places.isConnected)return;
-        out.innerHTML=rows.rows.map(p=>'<div class="fg-line"><span>'+esc(p.warehouse)+' · '+esc(p.location)+'</span><b>'+qty(p.qty)+' '+unit+'</b></div>').join('');
+        out.innerHTML=rows.rows.map(p=>'<div class="fg-line"><span>'+esc(p.warehouse)+' · '+esc(p.location)+'</span><b>'+qty(p.qty)+' '+esc(p.stock_uom||group.unit)+'</b></div><small>Available '+qty(p.available_qty)+' · Held '+qty(p.held_stock)+(p.booked_qty!=null?' · Booked '+qty(p.booked_qty):'')+'</small>').join('');
         pager(out,rows,locations);
        }catch(e){out.textContent=e.message;fetched=false;}
       }

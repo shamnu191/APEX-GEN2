@@ -23,7 +23,9 @@
 <body>
   {% include 'components/outer.html' %}
   <div id="apexHostLoading" data-method="{{ method }}" data-home="{{ home_url }}">
-    {% include 'components/module_loading.html' %}
+    {% with restoring_tab=module_loading.label=='Home' %}
+      {% include 'components/module_loading.html' %}
+    {% endwith %}
   </div>
   <script>
   // This first paint and the recovery links must work even without the tab host.
@@ -32,8 +34,7 @@
     const box = document.getElementById('apexHostLoading');
     // Home may be only the authenticated container for a saved tab.
     // Avoid ever painting its name before the authorized selection is known.
-    const initial = byId('Title').textContent;
-    const original = initial==='Preparing Home Data…' ? '' : initial;
+    const original = byId('Title').textContent;
     const action = byId('Return');
     let deadline;
     action.textContent = 'Return to Home';
@@ -54,15 +55,16 @@
       if (method) box.dataset.method = method;
       // A native browser traversal may not expose its URL until arrival.
       // Keep the same animation while awaiting the authorized label.
-      const title=label===null?'':(label||original);
+      const title=label ?? '';
       if(byId('').classList.contains('is-error'))byId('').classList.remove('is-error');
-      if(box.hidden)box.hidden=false;
-      if(byId('').hidden)byId('').hidden=false;
+      // Populate the new destination before exposing the previous cover.
       if(byId('Title').textContent!==title)byId('Title').textContent=title;
       const message=box.dataset.method==='POST'?'Waiting for the server to confirm your submission.':'Loading the information needed for this page.';
       if(byId('Message').textContent!==message)byId('Message').textContent=message;
       byId('Retry').hidden=true;
       action.hidden=!stay;
+      if(byId('').hidden)byId('').hidden=false;
+      if(box.hidden)box.hidden=false;
       deadline = setTimeout(() => fail('Preparation took too long. Check the connection before continuing.'), 45000);
     }
     function hide() {
@@ -72,7 +74,7 @@
       if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
       box.hidden = true;
     }
-    show();
+    show(original);
     return Object.freeze({show, hide, fail});
   })();
   </script>

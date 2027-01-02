@@ -148,6 +148,10 @@ function endpoint(v){
   const u=same(v.source);
   for(const key of ['_item','_line','_receipt','_pos','_which','_jump','_p','_find','_all','_panel'])u.searchParams.delete(key);
   u.searchParams.set('_folio',v.kind);
+  if(!life&&v.kind==='summary'){
+    u.searchParams.delete('_folio_sources');
+    if(v.chooseSource)u.searchParams.set('_folio_sources','1');
+  }
   const params={_item:v.item,_receipt:v.receipt,_line:v.focus,_jump:v.jump,_which:v.which,_find:v.q,
     _all:v.all?'1':'',_p:v.page};
   for(const [k,x] of Object.entries(params))if(x)u.searchParams.set(k,x);
@@ -178,6 +182,7 @@ function setView(v,push=false){
   current=v;stage='record';present();
 }
 function record(v){
+  if(!life&&v.kind==='summary'&&v.chooseSource)return;
   const u=new URL(location.href);
   if(v.kind===origin && !views.some(pre=>pre.kind!==origin)){
     if(v.docId)u.searchParams.set(origin==='order'?'po_id':life?'selected_invoice':'selected',v.docId);
@@ -900,7 +905,7 @@ function breakdown(rows,d){
     '<p class="note">Sales demand is shown separately. Available stock already reflects physical restrictions.</p>');
 }
 function balances(d,x){
-  const unit=d.item.unit;
+  const unit=!life&&d.summary?x.unit:d.item.unit;
   return life?[['Stock quantity',qty(x.life_qty,unit)]]:[
     allowed('on_hand_qty')&&['On hand',qty(x.total_qty,unit)],
     d.operations&&allowed('booked_qty')&&['Booked',qty(x.booked_qty,unit)],
@@ -909,18 +914,24 @@ function balances(d,x){
     d.operations&&allowed('on_hold_qty')&&['Assigned PO hold',qty(x.on_hold_qty,unit)]];
 }
 function stockGroup(v,d,x,detail=false){
-  const split=x.positions.length>1;
-  const name='<span class="grow"><b class="lotHeading">Batch '+esc(x.batch)+'</b>'+(x.variant?'<small>'+esc(x.variant)+' · '+esc(x.code)+'</small>':'')+'<small>Expires '+formatDate(x.exp)+'</small></span>';
-  const right=allowed(amountKey)?side(qty(x[amountKey],d.item.unit),life?'stock quantity':split?'total available':'available'):'';
-  const head=detail?'<div class="lotHead">'+name+right+'</div>':button('batch:'+x.id,name+right+chevron,'lotHead','Open batch '+x.batch+', '+x.ref);
-  const positions=x.positions.map(bin=>{
+  const grouped=!life&&d.summary;
+  const unit=grouped?x.unit:d.item.unit;
+  const split=(grouped?x.location_count:x.positions.length)>1;
+  const name=grouped?
+    '<span class="grow"><b class="lotHeading">'+esc(x.batch)+'</b><small>MFG '+formatDate(x.mfg)+' · EXP '+formatDate(x.exp)+
+      '</small><small>'+fmt(x.location_count)+(split?' locations':' location')+'</small></span>':
+    '<span class="grow"><b class="lotHeading">Batch '+esc(x.batch)+'</b>'+(x.variant?'<small>'+esc(x.variant)+' · '+esc(x.code)+'</small>':'')+'<small>Expires '+formatDate(x.exp)+'</small></span>';
+  const right=allowed(amountKey)?side(qty(x[amountKey],unit),life?'stock quantity':split?'total available':'available'):'';
+  const head=detail?'<div class="lotHead">'+name+right+'</div>':button('batch:'+x.id,name+right+chevron,'lotHead',
+    grouped?'Open locations for batch '+(x.batch||'—'):'Open batch '+x.batch+', '+x.ref);
+  const positions=grouped&&!detail?measures([x],d):x.positions.map(bin=>{
     const expanded=v.pos===bin.position;
     const title='<span class="grow"><b>'+esc(bin.warehouse)+'</b>'+(split?'<small>'+esc(bin.path)+'</small>':'')+'</span>';
-    const amount=split?(allowed(amountKey)?side(qty(bin[amountKey],d.item.unit),life?'stock':'available'):''):
+    const amount=split?(allowed(amountKey)?side(qty(bin[amountKey],unit),life?'stock':'available'):''):
       '<span class="rackLabel">'+esc(bin.path)+'</span>';
     return button('pos:'+bin.position,sym('map-pin','blue')+title+amount+chevron,'binRow','',
        'data-position="'+bin.position+'" aria-expanded="'+expanded+'"')+
-       (expanded?fact(balances(d,bin)):'');
+       (expanded?fact(balances(d,grouped?{...bin,unit}:bin)):'');
   }).join('');
   return '<div class="stockGroup" data-receipt="'+x.id+'">'+head+positions+'</div>';
 }
@@ -986,11 +997,15 @@ function itemPage(v,d){
 }
 function batchPage(v,d,x){
   headline('Batch details',esc(d.item.name),'');
-  return group(stockGroup(v,d,x,true)+wrap(fact([allowed('item_code')&&['Item code',esc((!life&&x.code)||d.item.code)],...balances(d,x),
-    ['Manufactured',formatDate(x.mfg)],['Expires',formatDate(x.exp)],['Shelf life remaining',x.shelf==null?'—':fmt(x.shelf)+'%'],
-    ['Receipt',esc(x.ref)],['Received',formatDate(x.received)],['SFDA',words(x.sfda)],['Stock status',words(x.flag)]]))+
+  const grouped=!life&&d.summary;
+  const facts=grouped?[]:[['Manufactured',formatDate(x.mfg)],['Expires',formatDate(x.exp)]];
+  facts.push(['Shelf life remaining',x.shelf==null?'—':fmt(x.shelf)+'%']);
+  if(!grouped)facts.push(['Receipt',esc(x.ref)],['Received',formatDate(x.received)],['SFDA',words(x.sfda)],['Stock status',words(x.flag)]);
+  return group((grouped?pageBox(v,d):'')+stockGroup(v,d,x,true)+(grouped?pager(d):'')+
+    wrap(fact([allowed('item_code')&&['Item code',esc((!life&&x.code)||d.item.code)],...balances(d,x),...facts]))+
     cardList(entry('batches','All batches',qty(d.item[amountKey],d.item.unit)+' in this view','',sym('package','blue'))+
-      (d.inventory?entry('receipt','Receipt & stock actions',esc(x.ref),'',sym('file-check','blue')):'')+
+      (d.inventory?entry('receipt','Receipt & stock actions',grouped?'':esc(x.ref),'',sym('file-check','blue')):'')+
+      (grouped&&d.choose_source?entry('chooseSource','Receipt & stock actions','Choose a receipt in this batch','',sym('file-check','blue')):'')+
       (d.orders?entry('related','Related orders','Find this item on a Sales PO','',sym('clipboard-list')):'')));
 }
 async function stockFilters(){
@@ -1068,14 +1083,20 @@ function render(restore=false){
   let body;
   if(v.paymentPanel&&v.kind==='invoice')body=paymentPage(v,d);
   else if(d.links)body=linkedPage(v,d);
-  else if(v.line){
+  else if(!life&&d.summary&&d.choosing){
+    headline('Choose a receipt',esc(d.item.name),'');
+    body=pageBox(v,d)+cardList(d.rows.map(r=>entry('url:'+r.url,
+      allowed('item_code')?esc(r.code):'Receipt',esc(r.received),
+      allowed('on_hand_qty')?side(qty(r.total_qty,r.unit),'on hand'):'' )).join('')||
+      empty('No matching stock remains in this batch.'),pager(d));
+  }else if(v.line){
     const idx=d.rows.findIndex(r=>r.id===v.line);
     if(idx<0)throw Error('The requested line is no longer available.');
     body=linePage(v,d,d.rows[idx],idx);
   }else if(d.kind)body=documentPage(v,d);
   else if(v.receipt&&!d.missing){
     const row=d.rows.find(x=>x.id===v.receipt);
-    body=row?batchPage(v,d,row):empty('No stock remains in the selected receipt.');
+    body=row?batchPage(v,d,row):empty(!life&&d.summary?'No matching stock remains in this batch.':'No stock remains in the selected receipt.');
   }else body=v.item?itemPage(v,d):stockList(v,d);
   if(v.kind==='invoice'){
     if(v.line&&!v.paymentPanel){
@@ -1242,6 +1263,9 @@ async function activate(act){
     case 'nextItem':case 'previousItem':return itemAt(d.rows.indexOf(line)+(a==='nextItem'?1:-1),false);
     case 'inspect':return inspect('line');
     case 'receipt':return inspect('receipt');
+    case 'chooseSource':
+      if(!life&&d.summary&&d.choose_source)return visit({...v,chooseSource:true,page:1,box:''},true);
+      return;
     case 'native':return originalRecord();
     case 'tools':case 'advanced':return nativeActions(a);
     case 'excel':return exportExcel(v);
@@ -1273,6 +1297,7 @@ async function activate(act){
     case 'find':return openStockList(v);
     case 'select':return visit({...v,page:1,box:'',item:k},true);
     case 'batch':
+      if(!life&&d.summary)return visit({...v,receipt:k,pos:null,page:1,box:''},true);
       setView({...v,receipt:k,scroll:0,box:''},true);render(true);record(current);return;
     case 'batches':
       if(views.at(-1)?.item===v.item&&views.at(-1)?.kind===v.kind)return onBack();

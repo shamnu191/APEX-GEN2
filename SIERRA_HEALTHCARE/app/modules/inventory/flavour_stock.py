@@ -102,7 +102,7 @@ def assignment(item_id,receipt_id,data=None):
     positions=[dict(id=str(pid),location_id=str(loc.id),warehouse=wh or loc.main_location,
         location=loc.display_name,quantity=str(int(amount))) for pid,loc,wh,amount in rows]
     choices=[dict(id=str(f.id),code=f.code,name=f.name) for f in flavours]
-    record=dict(receipt=str(receipt.id),reference=receipt.display_reference,item=item.item_name,
+    record=dict(receipt=str(receipt.id),item=item.item_name,
         code=item.item_code,batch=receipt.batch,unit=label(item.stock_uom) if item.stock_uom else '',
         locations=positions,flavours=choices,quantity=str(sum(int(x['quantity']) for x in positions)))
     review=hashlib.sha256(json.dumps([current_user.id,item_id,record],sort_keys=True).encode()).hexdigest()

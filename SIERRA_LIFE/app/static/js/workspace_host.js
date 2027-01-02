@@ -148,6 +148,8 @@
     const direct = destination(u);
     if (direct) return direct;
     const matches=cfg.catalog.filter(m => m.active && catalog.has(m.key));
+    const requested=matches.find(m=>m.key===r.pending?.key);
+    if(requested)return requested.key;
     const same=matches.find(m=>m.key===r.key);
     if (same) return same.key;
     // Use the most specific owning registry path for details when several
@@ -202,18 +204,35 @@
   }
   // Only an authorized destination may name a transition. An unresolved
   // detail is neutral until its own authorized catalog identifies the owner.
-  const titleFor=key=>{
-    const name=catalog.get(key)?.label || 'APEX';
-    return 'Preparing '+name+(/\bdata$/i.test(name)?'':' Data')+'…';
-  };
+  const titleFor=(key,name=catalog.get(key)?.label || 'APEX')=>
+    'Preparing '+name+(/\bdata$/i.test(name)?'':' Data')+'…';
   let ticket=0;
+  // Snapshot the first authorized name. The arriving document determines
+  // what we commit, never the text of an already named transition.
+  function identify(visit,key){
+    const item=catalog.get(key);
+    if(!visit.label && item){
+      visit.key=key;
+      visit.label=item.label;
+      visit.awaiting=false;
+    }
+  }
+  function transition(key,method='GET',target=null){
+    const visit={id:++ticket,method,target};
+    identify(visit,key);
+    return visit;
+  }
   function depart(win,doc,url,method='GET',localRead=false){
     const r=record(win);
     if(!r || ending || r.frame.contentDocument!==doc || !r.view)return;
     const u=address(url,win.location.href);
     const key=destination(u);
-    const visit={id:++ticket,source:doc,key,method,localRead,
-      target:method==='GET' && local(u)?u.href:null};
+    const visit=transition(key,method,method==='GET' && local(u)?u.href:null);
+    visit.source=doc;
+    visit.localRead=localRead;
+    // A second selection can arrive while the source itself is preparing.
+    // Only that document, never a superseded selection, can resume on Stay.
+    visit.previous=r.pending?.source===doc ? r.pending.previous : r.pending;
     r.pending=visit;
     r.preview=key;
     r.error=null;
@@ -224,14 +243,16 @@
       paintCover();
       draw();
     }
-    return {id:visit.id,label:catalog.get(key)?.label||'APEX'};
+    return {id:visit.id,label:visit.label||'APEX'};
   }
   function cancel(win,doc,id){
     const r=record(win);
-    if(!r || r.pending?.id!==id || r.pending?.source!==doc || r.frame.contentDocument!==doc)return;
-    r.pending=r.preview=null;
+    if(!r || r.pending?.id!==id || r.pending?.source!==doc || r.frame.contentDocument!==doc)return false;
+    r.pending=r.pending.previous || null;
+    r.preview=r.pending?.key;
     generation++;
     if(r===active){paintCover();draw();}
+    return !r.pending;
   }
   function paintCover() {
     if (ending || documentExit || !active) return;
@@ -239,27 +260,35 @@
     const canStop=v?.source && v.method==='GET' && !v.localRead;
     if(accountBack)accountBack.textContent=canStop?'Stay Here':recovering()?'Back to workspace':'Return to Home';
     if(active.error)cover?.fail(active.error,active.method);
-    else if(v && !v.localRead)cover?.show(v.awaiting?null:titleFor(v.key),v.method,canStop);
+    else if(v && !v.localRead)cover?.show(v.awaiting?null:titleFor(v.key,v.label),v.method,canStop);
     else if(active.loaded || v?.localRead)cover?.hide();
     else cover?.show(titleFor(active.preview || active.key),active.method);
   }
-  function arriving(win,doc){
+  function arriving(win,doc,config){
     const r=record(win);
     if(!r || ending || r.frame.contentDocument!==doc || r.pending?.source===doc)return;
-    const v=r.pending;
-    const key=destination(address(win.location.href)) || v?.key || r.preview;
-    if(v){v.source=null;v.localRead=false;v.awaiting=false;v.key=key;}
+    const v=r.pending ||= transition();
+    identify(v,destination(address(win.location.href)) || r.preview);
+    v.source=v.previous=null;
+    v.localRead=false;
+    v.awaiting=false;
+    if(config)config.navigationId=v.id;
     r.loaded=r.shell=false;
-    r.preview=key;
+    r.preview=v.key;
     if(r===active)paintCover();
-    return catalog.get(key)?.label || 'APEX';
+    return v.label || 'APEX';
   }
-  function presenting(win,doc,phase) {
+  function presenting(win,doc,phase,id) {
     const r=record(win);
-    if (!r || ending || r.frame.contentDocument!==doc || r.pending?.source===doc) return;
+    if (!r || ending || r.frame.contentDocument!==doc || r.pending?.source===doc ||
+        (id!=null && r.pending && r.pending.id!==id))return false;
     // The parent owns the entire document animation, including intermediate
     // shell paints. A child only exposes its content or its own failure UI.
     if(phase!=='ready' && phase!=='failed')return;
+    // A canonical URL may settle between shell attachment and readiness.
+    const requested=r.pending?.key;
+    if(phase==='ready' && requested && r.resolved!==requested &&
+        destination(address(win.location.href))===requested)r.resolved=requested;
     if(phase==='ready' && r.resolved && catalog.has(r.resolved)){
       if(r.source && r.resolved!=='@profile')leaveAccount(r);
       if(r.key!==r.resolved)r.key=r.resolved;
@@ -526,7 +555,8 @@
   window.addEventListener('pagehide',event=>{
     if (!event.persisted) return;
     for (const r of records.values()) setActivity(r,false);
-    if(!documentExit)cover?.show(titleFor(active?.pending?.key||active?.key),'GET');
+    const v=active?.pending;
+    if(!documentExit)cover?.show(v ? titleFor(v.key,v.label) : titleFor(active?.key),'GET');
   });
   window.addEventListener('pageshow',event=>{
     if (event.persisted) location.replace(clean(active));
@@ -539,7 +569,9 @@
     visit: win => record(win)?.visit,
     attach(win,cfg,node,view) {
       const r=record(win);
-      if (!r || !cfg?.cache_scope || !cfg.catalog || ending || win.document!==node.ownerDocument) return;
+      const id=win.APEX_MODULE_LOADING_CONFIG?.navigationId;
+      if (!r || !cfg?.cache_scope || !cfg.catalog || ending || win.document!==node.ownerDocument ||
+          r.pending?.source===node.ownerDocument || (id!=null && r.pending?.id!==id))return;
       if (!accountChannel) watchAccount(node.ownerDocument.body.dataset.workspaceUserId);
       configure(cfg);
       if (ending || !records.has(r.id)) return;
@@ -549,13 +581,13 @@
       // in presenting(ready), after the required data actually renders.
       if (actual && actual!==r.key) r.visit.clear();
       r.resolved=actual;
-      r.preview=actual;
       if(r.pending){
-        r.pending.key=actual;
+        identify(r.pending,actual);
         r.pending.awaiting=false;
         r.pending.source=null;
         r.pending.localRead=false;
       }
+      r.preview=r.pending?.key || actual;
       r.view=view;
       r.error=null;
       r.method=win.APEX_MODULE_LOADING_CONFIG?.method || 'GET';
@@ -573,8 +605,8 @@
         if (r.view!==view) return;
         r.loaded=r.shell=false;
         r.method=win.APEX_PENDING_METHOD || r.pending?.method || 'GET';
-        if(r.pending){r.pending.source=null;r.pending.localRead=false;}
-        else r.pending={id:++ticket,source:null,awaiting:true,method:r.method};
+        if(r.pending){r.pending.source=r.pending.previous=null;r.pending.localRead=false;}
+        else r.pending={...transition(undefined,r.method),awaiting:true};
         r.view=null;
         r.resolved=null;
         if (r===active && records.has(r.id)) paintCover();
@@ -594,6 +626,7 @@
         const href=chrome && key ? catalog.get(key).url : target.href;
         // Explicit programmatic launches may bypass native click bubbling
         // and the first about:blank visit has no reliable navigate event.
+        if(r.pending?.source===node.ownerDocument && r.pending.target===href)return true;
         if(win.ApexModuleLoading)win.ApexModuleLoading.tabTransition(href,catalog.get(key)?.label);
         else depart(win,node.ownerDocument,href);
         if(!win.navigator.onLine && win.ApexModuleLoading)return true;
@@ -611,7 +644,7 @@
           const target=address(url,win.location.href);
           if(!local(target)||!/^\/(?:life\/)?tasks(?:\/|$)/.test(target.pathname))return false;
           const next=make(destination(target)||[...catalog.keys()].find(k=>path(address(catalog.get(k).url)).endsWith('/tasks'))||'@home');
-          next.pending={id:++ticket,key:destination(target),method:'GET',target:target.href};
+          next.pending=transition(destination(target),'GET',target.href);
           next.inboxDestination=target.href;
           activate(next);
           return true;
@@ -652,7 +685,7 @@
     mount(active);
   } else {
     active.key=requested || active.key;
-    active.pending={id:++ticket,key:requested,method,target:method==='GET'&&local(here)?here.href:null};
+    active.pending=transition(requested,method,method==='GET'&&local(here)?here.href:null);
     paintCover();
     active.method=method;
     mount(active,initial);

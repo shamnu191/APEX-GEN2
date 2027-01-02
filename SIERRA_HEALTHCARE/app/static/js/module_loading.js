@@ -17,8 +17,8 @@
   };
   const dismiss = visit => {
     if(!visit?.hostTicket)return;
-    host?.cancel?.(window,document,visit.hostTicket);
-    delete html.dataset.hostedLoading;
+    if(host?.cancel?.(window,document,visit.hostTicket)!==false)
+      delete html.dataset.hostedLoading;
   };
   const title = document.getElementById('apexModuleLoadingTitle');
   const message = document.getElementById('apexModuleLoadingMessage');
@@ -65,6 +65,17 @@
   function showLoading(name, navigationMode = false) {
     if (workspaceBusy()) { hide(); return; }
     const selected = label(name);
+    // The host owns the document cover. Keep the outgoing controls blocked
+    // without also painting (or announcing) a second copy in this frame.
+    if(navigationMode && navigation?.hostTicket && html.dataset.hostedLoading){
+      retry=null;
+      overlay.hidden=true;
+      overlay.classList.remove('is-error','is-navigating');
+      html.dataset.moduleLoading='loading';
+      setBlocked(true);
+      emit('loading',{label:selected,navigation:true});
+      return;
+    }
     title.textContent = `Preparing ${dataLabel(selected)}…`;
     message.textContent = navigationMode ? 'Loading the selected page. You can choose another module above.' : 'Loading the information needed for this page.';
     overlay.classList.remove('is-error'); overlay.classList.toggle('is-navigating', navigationMode); retry = null;
@@ -257,7 +268,9 @@
   function startNavigation(url, name, local = false) {
     if (workspaceBusy()) return;
     navigation?.localTask?.cancel();
-    clearTimeout(navigationTimer); hide();
+    clearTimeout(navigationTimer);
+    if(local || !host)hide();
+    else delete html.dataset.moduleLoadingLocal;
     window.APEX_PENDING_METHOD = 'GET';
     const opening = prepare(url,'GET',local);
     if(opening)name=opening.label;
@@ -337,6 +350,14 @@
     if (dest && !navigation && !isDownloadDestination(dest)) startNavigation(dest, destinationLabel(dest));
   }
   observe?.addEventListener('navigate', event => {
+    // History updates by a late list/cache response abort the prior API
+    // signal, but NOT the native document request. Relinquish that signal
+    // only. Keep the accepted ticket, timeout and Stay Here action intact.
+    if(event.destination.sameDocument && !event.hashChange &&
+       ['replace','push'].includes(event.navigationType) && navigation?.signal?.aborted){
+      navigation.signal=null;
+      return;
+    }
     if(event.defaultPrevented){
       if(navigation?.url===event.destination.url && !navigation.write)cancelVisit(navigation);
       return;
@@ -359,7 +380,9 @@
     if (!visit) return;
     visit.signal=event.signal;
     event.signal.addEventListener('abort', () => {
-      if(visit.signal===event.signal)cancelVisit(visit);
+      // replaceState/pushState dispatch their same-document navigate event
+      // synchronously after abort. Classify it before releasing the cover.
+      queueMicrotask(()=>{if(visit.signal===event.signal)cancelVisit(visit);});
     }, {once:true});
     queueMicrotask(() => { if (event.defaultPrevented && visit.signal===event.signal) cancelVisit(visit); });
   });

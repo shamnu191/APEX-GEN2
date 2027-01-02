@@ -8,7 +8,7 @@
       <g class="apex-data-table"><rect x="126" y="17" width="52" height="59" rx="8"/><path d="M126 33h52"/><path class="apex-data-row row-one" d="M136 43h8m7 0h16"/><path class="apex-data-row row-two" d="M136 54h8m7 0h16"/><path class="apex-data-row row-three" d="M136 65h8m7 0h16"/></g>
     </svg>
     {% set loading_label = module_loading.label|default(current_page_title) %}
-    <h2 id="apexModuleLoadingTitle">Preparing {{ loading_label }}{% if not loading_label.lower().endswith('data') %} Data{% endif %}…</h2>
+    <h2 id="apexModuleLoadingTitle">{% if not restoring_tab|default(false) %}Preparing {{ loading_label }}{% if not loading_label.lower().endswith('data') %} Data{% endif %}…{% endif %}</h2>
     <p id="apexModuleLoadingMessage">Loading the information needed for this page.</p>
     <div class="apex-data-progress" aria-hidden="true"><span></span></div>
     <div class="apex-data-actions">

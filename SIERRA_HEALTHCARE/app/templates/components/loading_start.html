@@ -7,14 +7,15 @@ document.documentElement.dataset.moduleLoading='loading';
 // The parent spans the outgoing frame, document download and all essential
 // work. This document must not start another copy of the visible animation.
 const apexLoadingHost = window.frameElement?.id?.startsWith('apexView-') && parent.ApexTabHost;
-const apexArrival = apexLoadingHost?.arriving?.(window,document);
+const apexArrival = apexLoadingHost?.arriving?.(window,document,window.APEX_MODULE_LOADING_CONFIG);
+const apexArrivalId = window.APEX_MODULE_LOADING_CONFIG.navigationId;
 if(apexArrival){
   document.documentElement.dataset.hostedLoading='true';
   window.APEX_MODULE_LOADING_CONFIG.label=apexArrival;
 }
 window.ApexLoadingPhase = function(phase) {
-  delete document.documentElement.dataset.hostedLoading;
-  apexLoadingHost?.presenting?.(window, document, phase);
+  if(apexLoadingHost?.presenting?.(window,document,phase,apexArrivalId)!==false)
+    delete document.documentElement.dataset.hostedLoading;
 };
 window.ApexLoadingShell = function(){
   if(apexArrival)return;
